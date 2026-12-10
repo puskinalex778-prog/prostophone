@@ -275,7 +275,7 @@ fun SoundScreen(
                                     Text(prof.flawFix, style = MaterialTheme.typography.bodySmall, color = c.textDim)
                                 } else {
                                     Text(
-                                        "Модель «${out.activeLabel}» не найдена автоматически — выберите ближайшую модель из ${DeviceEqCatalog.all.size} профилей.",
+                                        "Для «${out.activeLabel}» профиль не найден. Можно выбрать профиль вручную.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = c.textDim,
                                     )
@@ -285,11 +285,11 @@ fun SoundScreen(
                                     FlatChip(
                                         text = "Автоопределение",
                                         selected = s.deviceEqAuto,
-                                        onClick = { AudioEngine.setDeviceEqAuto(true) },
+                                        onClick = { AudioEngine.setDeviceEqAuto() },
                                         icon = Icons.Rounded.AutoMode,
                                     )
                                     FlatChip(
-                                        text = "Выбрать модель (${DeviceEqCatalog.all.size})",
+                                        text = if (out.eqOutputName == null) "Марка телефона" else "Выбрать профиль",
                                         selected = !s.deviceEqAuto,
                                         onClick = { showDevicePicker = true },
                                         icon = Icons.Rounded.Tune,
@@ -441,7 +441,7 @@ fun SoundScreen(
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                     Text("Атмосферный микшер", style = MaterialTheme.typography.titleSmall, color = if (s.anyAmbience) c.accent else c.text)
                                     Text(
-                                        if (s.anyAmbience) "Активен · баланс и фон смешиваются с музыкой" else "16 живых звуков Freesound CC0, 10 DSP и свой MP3",
+                                        if (s.anyAmbience) "Активен · баланс и фон смешиваются с музыкой" else "Дождь, гроза, прибой и свой MP3",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = c.textDim,
                                     )
@@ -466,6 +466,7 @@ fun SoundScreen(
             activeId = s.activeDeviceProfile?.id,
             isAuto = s.deviceEqAuto,
             detectedLabel = out.activeLabel,
+            isPhone = out.eqOutputName == null,
             onSelectAuto = {
                 AudioEngine.selectDeviceEqManual(null)
                 showDevicePicker = false
@@ -486,6 +487,7 @@ private fun DeviceEqPickerSheet(
     activeId: String?,
     isAuto: Boolean,
     detectedLabel: String,
+    isPhone: Boolean,
     onSelectAuto: () -> Unit,
     onSelectProfile: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -494,8 +496,9 @@ private fun DeviceEqPickerSheet(
     var query by remember { mutableStateOf("") }
     var cat by remember { mutableStateOf<DeviceCategory?>(null) }
 
-    val filtered = remember(query, cat) {
-        DeviceEqCatalog.all.filter { p ->
+    val profiles = if (isPhone) DeviceEqCatalog.phoneBrands else DeviceEqCatalog.all.filter { it.id != "phone_speaker" }
+    val filtered = remember(query, cat, isPhone) {
+        profiles.filter { p ->
             (cat == null || p.category == cat) && (
                 query.isBlank() ||
                     p.name.contains(query, true) ||
@@ -508,20 +511,20 @@ private fun DeviceEqPickerSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surfaceSolid) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Text("Профили наушников и колонок", style = MaterialTheme.typography.titleLarge, color = c.text)
+            Text(if (isPhone) "Марка телефона" else "Профили наушников и колонок", style = MaterialTheme.typography.titleLarge, color = c.text)
             Text(
-                "Модели 2015–2026 · Автоопределено: $detectedLabel",
+                if (isPhone) "Стартовые настройки динамиков телефонов последних 10 лет" else "Текущий выход: $detectedLabel",
                 style = MaterialTheme.typography.bodySmall,
                 color = c.textDim,
             )
             Spacer(Modifier.height(10.dp))
 
-            FlatSearchField(query, { query = it }, "Поиск модели (FreeBuds, AirPods, Sony, JBL…)")
+            FlatSearchField(query, { query = it }, if (isPhone) "Поиск марки" else "Поиск модели")
             Spacer(Modifier.height(8.dp))
 
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FlatChip("Все (${DeviceEqCatalog.all.size})", cat == null, onClick = { cat = null })
-                DeviceCategory.entries.forEach { dc ->
+            if (!isPhone) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlatChip("Все (${profiles.size})", cat == null, onClick = { cat = null })
+                DeviceCategory.entries.filter { it != DeviceCategory.PHONE }.forEach { dc ->
                     FlatChip(dc.title, cat == dc, onClick = { cat = if (cat == dc) null else dc })
                 }
             }
@@ -536,8 +539,8 @@ private fun DeviceEqPickerSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.AutoMode, null, tint = c.accent, modifier = Modifier.size(20.dp))
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                        Text("Автоопределение по Bluetooth / динамику", style = MaterialTheme.typography.titleSmall, color = if (isAuto) c.accent else c.text)
-                        Text("Подбирает калибровку автоматически при подключении устройства", style = MaterialTheme.typography.bodySmall, color = c.textDim)
+                        Text(if (isPhone) "Марка автоматически" else "Автоподбор по названию", style = MaterialTheme.typography.titleSmall, color = if (isAuto) c.accent else c.text)
+                        Text(if (isPhone) "Используется марка из Android" else "Ручной выбор запоминается для этого аудиовыхода", style = MaterialTheme.typography.bodySmall, color = c.textDim)
                     }
                     if (isAuto) Icon(Icons.Rounded.CheckCircle, null, tint = c.accent)
                 }
@@ -545,7 +548,7 @@ private fun DeviceEqPickerSheet(
 
             LazyColumn(Modifier.fillMaxWidth().height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { p ->
-                    val sel = !isAuto && activeId == p.id
+                    val sel = activeId == p.id
                     FlatCard(
                         Modifier.fillMaxWidth(),
                         color = if (sel) c.accentSoft else c.surface2,

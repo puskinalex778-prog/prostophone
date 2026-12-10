@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,14 +29,18 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,15 +75,37 @@ fun RadioScreen(vm: MainViewModel, onMenu: () -> Unit, bottomPadding: Int) {
     val now by AudioEngine.now.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var addDialog by remember { mutableStateOf(false) }
+    var countryPicker by remember { mutableStateOf(false) }
+    var qualityMenu by remember { mutableStateOf(false) }
+    val selectedCountry = Country.of(country)
+    val builtIn = remember(country, favs, custom, savedOnline) { vm.stationsFor(country) }
+    val stations = builtIn.filter { it.name.contains(query.trim(), ignoreCase = true) }
 
-    val stations = remember(country, favs, custom, savedOnline) { vm.stationsFor(country) }
+    LaunchedEffect(country) {
+        if (country == "WORLD" || (selectedCountry != null && builtIn.isEmpty())) {
+            vm.loadOnline(selectedCountry?.code, null)
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         FlatTopBar(
             title = "Онлайн-радио",
-            subtitle = "5 стран · выбор битрейта",
+            subtitle = selectedCountry?.title ?: "Каталог станций",
             onMenu = onMenu,
             actions = {
+                Box {
+                    IconButton(onClick = { qualityMenu = true }) {
+                        Icon(Icons.Rounded.Tune, "Качество радио", tint = c.text)
+                    }
+                    DropdownMenu(expanded = qualityMenu, onDismissRequest = { qualityMenu = false }) {
+                        Quality.entries.forEachIndexed { index, quality ->
+                            DropdownMenuItem(
+                                text = { Text(quality.title, color = if (index == settings.quality) c.accent else c.text) },
+                                onClick = { vm.setQuality(index); qualityMenu = false },
+                            )
+                        }
+                    }
+                }
                 IconButton(onClick = { addDialog = true }) {
                     Icon(Icons.Rounded.Add, "Своя станция", tint = c.text)
                 }
@@ -90,45 +117,42 @@ fun RadioScreen(vm: MainViewModel, onMenu: () -> Unit, bottomPadding: Int) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = bottomPadding.dp),
         ) {
             item {
-                FlatSearchField(query, { query = it }, "Найти любую станцию мира…", onSubmit = {
-                    if (query.isNotBlank()) vm.loadOnline(null, query)
+                FlatSearchField(query, { query = it }, "Поиск по названию станции", onSubmit = {
+                    if (country == "WORLD" || selectedCountry != null) {
+                        vm.loadOnline(selectedCountry?.code, query.ifBlank { null })
+                    }
                 })
                 Spacer(Modifier.height(12.dp))
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FlatChip("Избранное", country == "FAV", onClick = { vm.setCountry("FAV") }, icon = Icons.Rounded.Star)
-                    Country.entries.forEach { co ->
-                        FlatChip(co.title, country == co.code, onClick = { vm.setCountry(co.code) }, prefix = co.flag)
-                    }
-                    FlatChip("Мои", country == "MY", onClick = { vm.setCountry("MY") }, icon = Icons.Rounded.Radio)
+                    FlatChip("Избранное", country == "FAV", onClick = { query = ""; vm.setCountry("FAV") }, icon = Icons.Rounded.Star)
+                    FlatChip(
+                        selectedCountry?.title ?: "Страны",
+                        selectedCountry != null,
+                        onClick = { countryPicker = true },
+                        icon = Icons.Rounded.Public,
+                    )
+                    FlatChip("Весь мир", country == "WORLD", onClick = { query = ""; vm.setCountry("WORLD") })
+                    FlatChip("Мои", country == "MY", onClick = { query = ""; vm.setCountry("MY") }, icon = Icons.Rounded.Radio)
                 }
-                Spacer(Modifier.height(12.dp))
-                FlatCard(Modifier.fillMaxWidth(), padding = PaddingValues(12.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Качество по умолчанию", style = MaterialTheme.typography.titleSmall, color = c.text)
-                        FlatSegmentedControl(
-                            options = Quality.entries.map { it.title },
-                            selectedIndex = settings.quality,
-                            onSelect = { vm.setQuality(it) },
-                        )
-                    }
-                }
+
             }
 
             val title = when (country) {
                 "FAV" -> "Избранное"
                 "MY" -> "Мои станции"
-                else -> Country.of(country)?.title ?: ""
+                else -> selectedCountry?.title ?: "Весь мир"
             }
-            item { SectionHeader("$title · ${stations.size}") }
+            if (stations.isNotEmpty()) item { SectionHeader("$title · ${stations.size}") }
 
-            if (stations.isEmpty()) {
+            if (stations.isEmpty() && (country == "FAV" || country == "MY")) {
                 item {
                     FlatEmptyState(
                         icon = if (country == "FAV") Icons.Rounded.StarBorder else Icons.Rounded.Radio,
-                        title = if (country == "FAV") "Нет избранных" else "Нет своих станций",
+                        title = if (query.isNotBlank()) "Ничего не найдено"
+                        else if (country == "FAV") "Нет избранных" else "Нет своих станций",
                         text = if (country == "FAV") "Нажмите звёздочку у любой станции, чтобы сохранить её здесь."
                         else "Нажмите «+» в верхнем правом углу, чтобы добавить станцию по ссылке.",
                         modifier = Modifier.fillMaxWidth(),
@@ -148,14 +172,14 @@ fun RadioScreen(vm: MainViewModel, onMenu: () -> Unit, bottomPadding: Int) {
                 )
             }
 
-            item {
+            if (country == "WORLD" || selectedCountry != null) item {
                 SectionHeader("Онлайн-каталог") {
                     if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = c.accent)
                 }
                 if (online.isEmpty() && !loading) {
                     FlatCard(
                         Modifier.fillMaxWidth(),
-                        onClick = { vm.loadOnline(country.takeIf { it.length == 2 }, query.ifBlank { null }) },
+                        onClick = { vm.loadOnline(selectedCountry?.code, query.ifBlank { null }) },
                         padding = PaddingValues(14.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -168,7 +192,7 @@ fun RadioScreen(vm: MainViewModel, onMenu: () -> Unit, bottomPadding: Int) {
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    if (country.length == 2) "Ещё станции: топ ${Country.of(country)?.title ?: ""}" else "Топ станций мира",
+                                    if (onlineErr != null) "Повторить поиск" else "Загрузить станции",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = c.text,
                                 )
@@ -180,7 +204,7 @@ fun RadioScreen(vm: MainViewModel, onMenu: () -> Unit, bottomPadding: Int) {
                 onlineErr?.let { Text(it, color = c.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
             }
 
-            items(online, key = { "o_" + it.id }) { st ->
+            items(online.filter { it.name.contains(query.trim(), ignoreCase = true) }, key = { "o_" + it.id }) { st ->
                 StationCard(
                     st = st,
                     fav = st.id in favs,
@@ -194,6 +218,32 @@ fun RadioScreen(vm: MainViewModel, onMenu: () -> Unit, bottomPadding: Int) {
         }
     }
 
+    if (countryPicker) {
+        AlertDialog(
+            onDismissRequest = { countryPicker = false },
+            containerColor = c.surfaceSolid,
+            title = { Text("Страны", color = c.text) },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(Country.entries.sortedBy { it.title }, key = { it.code }) { item ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(c.controlRadius))
+                                .background(if (item.code == country) c.accentSoft else Color.Transparent)
+                                .clickable { query = ""; vm.setCountry(item.code); countryPicker = false }
+                                .padding(horizontal = 12.dp, vertical = 13.dp),
+                            horizontalArrangement = Arrangement.spacedBy(11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(item.flag)
+                            Text(item.title, color = if (item.code == country) c.accent else c.text)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { countryPicker = false }) { Text("Закрыть") } },
+        )
+    }
     if (addDialog) {
         var name by remember { mutableStateOf("") }
         var url by remember { mutableStateOf("") }

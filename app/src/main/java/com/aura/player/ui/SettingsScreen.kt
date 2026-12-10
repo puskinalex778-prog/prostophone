@@ -125,15 +125,35 @@ fun SettingsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding.dp),
         ) {
             if (section == 0) {
+                // ===================== ФИРМЕННЫЕ ДИЗАЙНЫ ПЛЕЕРА (4 СТИЛЯ) =====================
+                item {
+                    SectionHeader("Дизайны плеера (4 стиля)")
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        UiStyle.signatureDesigns.chunked(2).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                row.forEach { design ->
+                                    PlayerDesignCard(
+                                        design = design,
+                                        selected = s.style == design,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { vm.applyPlayerDesign(design) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 // ===================== СТИЛЬ ОФОРМЛЕНИЯ =====================
                 item {
-                    SectionHeader("Стиль оформления")
+                    SectionHeader("Дополнительные стили")
+                    val extraStyles = UiStyle.entries.filterNot { it in UiStyle.signatureDesigns }
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        UiStyle.entries.chunked(2).forEach { row ->
+                        extraStyles.chunked(2).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 row.forEach { st ->
                                     StylePreviewCard(st, s.style == st, Modifier.weight(1f)) { vm.setUiStyle(st) }
                                 }
+                                if (row.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
@@ -226,9 +246,9 @@ fun SettingsScreen(
                 }
                 // ===================== ВИЗУАЛИЗАЦИЯ =====================
                 item {
-                    SectionHeader("Визуализация частот (${VisualizerType.entries.size} режимов)")
+                    SectionHeader("Визуализация частот (${VisualizerType.selectable.size} режимов)")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        VisualizerType.entries.forEach { vt ->
+                        VisualizerType.selectable.forEach { vt ->
                             FlatChip(vt.title, s.visualizer == vt, onClick = { vm.setVisualizer(vt) })
                         }
                     }
@@ -242,7 +262,7 @@ fun SettingsScreen(
                     }
                     SectionHeader("Экран плеера по умолчанию")
                     FlatSegmentedControl(
-                        options = listOf("Кассета", "Обложка", "Визуал"),
+                        options = listOf("Кассета", "Арт", "Визуал", "Ритм"),
                         selectedIndex = s.playerStage,
                         onSelect = { vm.setPlayerStage(it) },
                     )
@@ -581,6 +601,9 @@ private fun StylePreviewCard(st: UiStyle, selected: Boolean, modifier: Modifier,
     val radius = when (st) {
         UiStyle.FLAT -> 12.dp
         UiStyle.GLASS -> 16.dp
+        UiStyle.RETRO_ANALOG -> 8.dp
+        UiStyle.LIGHT_MINIMAL -> 14.dp
+        UiStyle.CYBER_OLED -> 14.dp
         UiStyle.SOFT -> 20.dp
         UiStyle.RETRO -> 4.dp
     }

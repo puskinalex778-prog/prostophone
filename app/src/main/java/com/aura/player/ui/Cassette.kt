@@ -86,22 +86,80 @@ fun Cassette(
         val h = size.height
         val corner = w * 0.042f
 
-        val shellColor = if (c.dark) Color(0xFF1A1D26) else Color(0xFF20242E)
-        val shellRim = if (c.dark) Color(0xFF323747) else Color(0xFF3A4052)
+        val isGlass = c.style == UiStyle.GLASS
+        val isRetroAnalog = c.style == UiStyle.RETRO_ANALOG
+        val isLightMin = c.style == UiStyle.LIGHT_MINIMAL
+        val isCyber = c.style == UiStyle.CYBER_OLED
 
-        // ---- плоский матовый корпус ----
+        val cyberCyan = Color(0xFF22D3EE)
+        val cyberMagenta = Color(0xFFD946EF)
+
+        val shellColor = when {
+            isCyber -> Color(0xFF070A14)
+            isLightMin -> Color(0xFFFDF8F5)
+            isRetroAnalog -> Color(0xFF232529)
+            isGlass -> Color(0xCC22202E)
+            c.dark -> Color(0xFF1A1D26)
+            else -> Color(0xFF20242E)
+        }
+        val shellRim = when {
+            isLightMin -> Color(0xFFE5D4CC)
+            isRetroAnalog -> Color(0xFF474A52)
+            isGlass -> Color.White.copy(alpha = 0.28f)
+            c.dark -> Color(0xFF323747)
+            else -> Color(0xFF3A4052)
+        }
+
+        // ---- внешнее свечение корпуса для Glassmorphism и Cyber OLED ----
+        if (isCyber) {
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(cyberCyan.copy(alpha = 0.30f), cyberMagenta.copy(alpha = 0.30f))),
+                Offset(-w * 0.014f, -h * 0.018f),
+                Size(w * 1.028f, h * 1.036f),
+                CornerRadius(corner * 1.25f),
+            )
+        } else if (isGlass) {
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(c.accent.copy(alpha = 0.22f), Color.Transparent, c.accent.copy(alpha = 0.22f))),
+                Offset(-w * 0.012f, -h * 0.015f),
+                Size(w * 1.024f, h * 1.030f),
+                CornerRadius(corner * 1.2f),
+            )
+        }
+
+        // ---- корпус кассеты ----
         drawRoundRect(shellColor, Offset.Zero, Size(w, h), CornerRadius(corner))
-        drawRoundRect(shellRim, Offset.Zero, Size(w, h), CornerRadius(corner), style = Stroke(w * 0.005f))
+        if (isGlass) {
+            // Стеклянный диагональный блик
+            drawRoundRect(
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.Transparent, c.accent.copy(alpha = 0.08f))),
+                Offset.Zero,
+                Size(w, h),
+                CornerRadius(corner),
+            )
+        }
+        if (isCyber) {
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(cyberCyan, cyberMagenta)),
+                Offset.Zero,
+                Size(w, h),
+                CornerRadius(corner),
+                style = Stroke(w * 0.008f),
+            )
+        } else {
+            drawRoundRect(shellRim, Offset.Zero, Size(w, h), CornerRadius(corner), style = Stroke(w * 0.005f))
+        }
 
         // ---- винты ----
         val sr = w * 0.015f
+        val screwColor = if (isLightMin) Color(0xFFDCC7BD) else if (isCyber) cyberCyan.copy(alpha = 0.7f) else Color(0xFF454B5C)
         listOf(
             Offset(w * 0.036f, h * 0.055f),
             Offset(w * 0.964f, h * 0.055f),
             Offset(w * 0.036f, h * 0.945f),
             Offset(w * 0.964f, h * 0.945f),
             Offset(w * 0.5f, h * 0.905f),
-        ).forEach { o -> screw(o, sr) }
+        ).forEach { o -> screw(o, sr, screwColor) }
 
         // ---- наклейка с обложкой альбома ----
         val lx = w * 0.068f
@@ -126,32 +184,75 @@ fun Cassette(
                     dstOffset = IntOffset(lx.roundToInt(), ly.roundToInt()),
                     dstSize = IntSize(lw.roundToInt(), lh.roundToInt()),
                 )
-                // плоская верхняя полоса для читаемости названия
-                drawRect(
-                    Brush.verticalGradient(listOf(Color(0xCC0D0E12), Color.Transparent), ly, ly + lh * 0.42f),
-                    Offset(lx, ly),
-                    Size(lw, lh * 0.42f),
-                )
+                if (isLightMin) {
+                    drawRect(Color(0xD8FDF6F2), Offset(lx, ly), Size(lw, lh))
+                } else if (isCyber) {
+                    drawRect(Color(0xAA070B18), Offset(lx, ly), Size(lw, lh))
+                } else {
+                    drawRect(
+                        Brush.verticalGradient(listOf(Color(0xCC0D0E12), Color.Transparent), ly, ly + lh * 0.42f),
+                        Offset(lx, ly),
+                        Size(lw, lh * 0.42f),
+                    )
+                }
             } else {
-                // чистая плоская ретро-наклейка (в стиле Braun / Sony HF)
-                drawRect(Color(0xFFF5F1E8), Offset(lx, ly), Size(lw, lh))
-                // тонкие линии для записи сверху
-                drawLine(Color(0x22000000), Offset(lx + lw * 0.03f, ly + lh * 0.28f), Offset(lx + lw * 0.97f, ly + lh * 0.28f), w * 0.002f)
-                // плоские цветные полосы снизу
-                drawRect(c.accent, Offset(lx, ly + lh * 0.66f), Size(lw, lh * 0.09f))
-                drawRect(seedCol, Offset(lx, ly + lh * 0.77f), Size(lw, lh * 0.07f))
-                drawRect(Color(0xFF1F232E), Offset(lx, ly + lh * 0.86f), Size(lw, lh * 0.14f))
+                when {
+                    isCyber -> {
+                        drawRect(Brush.horizontalGradient(listOf(Color(0xFF0A1628), Color(0xFF140C24))), Offset(lx, ly), Size(lw, lh))
+                    }
+                    isLightMin -> {
+                        drawRect(Color(0xFFFBF3EE), Offset(lx, ly), Size(lw, lh))
+                        drawLine(Color(0xFFE7D3C9), Offset(lx + lw * 0.03f, ly + lh * 0.28f), Offset(lx + lw * 0.97f, ly + lh * 0.28f), w * 0.002f)
+                        drawRect(Color(0xFFF3CFC6).copy(alpha = 0.55f), Offset(lx, ly + lh * 0.78f), Size(lw, lh * 0.22f))
+                    }
+                    isGlass -> {
+                        drawRect(Brush.verticalGradient(listOf(Color(0xFF282738), Color(0xFF1A1926))), Offset(lx, ly), Size(lw, lh))
+                    }
+                    else -> {
+                        drawRect(Color(0xFFF5F1E8), Offset(lx, ly), Size(lw, lh))
+                        drawLine(Color(0x22000000), Offset(lx + lw * 0.03f, ly + lh * 0.28f), Offset(lx + lw * 0.97f, ly + lh * 0.28f), w * 0.002f)
+                        drawRect(c.accent, Offset(lx, ly + lh * 0.66f), Size(lw, lh * 0.09f))
+                        drawRect(seedCol, Offset(lx, ly + lh * 0.77f), Size(lw, lh * 0.07f))
+                        drawRect(Color(0xFF1F232E), Offset(lx, ly + lh * 0.86f), Size(lw, lh * 0.14f))
+                    }
+                }
             }
         }
-        drawRoundRect(Color.Black.copy(alpha = 0.25f), Offset(lx, ly), Size(lw, lh), CornerRadius(lc), style = Stroke(w * 0.003f))
+        drawRoundRect(
+            if (isCyber) cyberCyan.copy(alpha = 0.45f) else if (isLightMin) Color(0xFFE6D6CE) else Color.Black.copy(alpha = 0.25f),
+            Offset(lx, ly), Size(lw, lh), CornerRadius(lc), style = Stroke(w * 0.003f),
+        )
+
+        // ---- неоновые дорожки микросхемы для Cyber OLED ----
+        if (isCyber) {
+            for (side in intArrayOf(-1, 1)) {
+                val col = if (side < 0) cyberCyan.copy(alpha = 0.72f) else cyberMagenta.copy(alpha = 0.72f)
+                val xEdge = if (side < 0) w * 0.05f else w * 0.95f
+                val xMid = if (side < 0) w * 0.16f else w * 0.84f
+                val xIn = if (side < 0) w * 0.23f else w * 0.77f
+                for (row in 0..3) {
+                    val y0 = h * (0.34f + row * 0.11f)
+                    val y1 = y0 + (if (row % 2 == 0) -h * 0.03f else h * 0.03f)
+                    drawLine(col, Offset(xEdge, y0), Offset(xMid, y0), w * 0.0045f)
+                    drawLine(col, Offset(xMid, y0), Offset(xIn, y1), w * 0.0045f)
+                    drawCircle(col, w * 0.009f, Offset(xIn, y1))
+                }
+            }
+        }
 
         // ---- значок «A» + название и исполнитель ----
-        val textColor = if (art != null) Color.White else Color(0xFF181A22)
+        val textColor = when {
+            isLightMin -> Color(0xFF2B221E)
+            isGlass || isCyber -> Color.White
+            art != null -> Color.White
+            else -> Color(0xFF181A22)
+        }
         val sideSize = lh * 0.175f
-        drawRoundRect(c.accent, Offset(lx + lw * 0.028f, ly + lh * 0.055f), Size(sideSize, sideSize), CornerRadius(sideSize * 0.22f))
+        val sideBadgeCol = if (isCyber) cyberCyan else c.accent
+        drawRoundRect(sideBadgeCol, Offset(lx + lw * 0.028f, ly + lh * 0.055f), Size(sideSize, sideSize), CornerRadius(sideSize * 0.22f))
         val sideLayout = measurer.measure(
             "A",
-            TextStyle(color = c.onAccent, fontSize = (sideSize * 0.6f).toSp(), fontWeight = FontWeight.Black),
+            TextStyle(color = Color.White, fontSize = (sideSize * 0.6f).toSp(), fontWeight = FontWeight.Black),
         )
         drawText(
             sideLayout,
@@ -164,7 +265,7 @@ fun Cassette(
         val badgeLayout = measurer.measure(
             badge,
             TextStyle(
-                color = if (art != null) Color.White.copy(alpha = 0.85f) else Color(0xFF181A22).copy(alpha = 0.65f),
+                color = textColor.copy(alpha = 0.72f),
                 fontSize = (lh * 0.072f).toSp(),
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
@@ -185,7 +286,7 @@ fun Cassette(
 
         val subLayout = measurer.measure(
             subtitle,
-            TextStyle(color = textColor.copy(alpha = 0.78f), fontSize = (lh * 0.068f).toSp(), fontWeight = FontWeight.Medium),
+            TextStyle(color = textColor.copy(alpha = 0.74f), fontSize = (lh * 0.068f).toSp(), fontWeight = FontWeight.Medium),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             constraints = Constraints(maxWidth = tWidth),
@@ -205,24 +306,41 @@ fun Cassette(
         val rL = hub + (maxR - hub) * (1f - p)
         val rR = hub + (maxR - hub) * p
         val winPath = Path().apply { addRoundRect(RoundRect(wx, wy, wx + ww, wy + wh, CornerRadius(wh * 0.5f))) }
-        drawPath(winPath, Color(0xFF0D0F14))
+        drawPath(winPath, if (isLightMin) Color(0xFFF3E6E0) else Color(0xFF0D0F14))
         clipPath(winPath) {
-            // плоские кольца плёнки
-            drawCircle(Color(0xFF3E2719), rL, Offset(lcx, cy))
-            drawCircle(Color(0xFF563723), rL * 0.85f, Offset(lcx, cy), style = Stroke(w * 0.004f))
-            drawCircle(Color(0xFF3E2719), rR, Offset(rcx, cy))
-            drawCircle(Color(0xFF563723), rR * 0.85f, Offset(rcx, cy), style = Stroke(w * 0.004f))
-            // центральная мерная шкала
+            val tapeCol = if (isLightMin) Color(0xFFD6BCB0) else Color(0xFF3E2719)
+            val tapeRim = if (isLightMin) Color(0xFFE7CFC4) else Color(0xFF563723)
+            drawCircle(tapeCol, rL, Offset(lcx, cy))
+            drawCircle(tapeRim, rL * 0.85f, Offset(lcx, cy), style = Stroke(w * 0.004f))
+            drawCircle(tapeCol, rR, Offset(rcx, cy))
+            drawCircle(tapeRim, rR * 0.85f, Offset(rcx, cy), style = Stroke(w * 0.004f))
             for (i in 0..6) {
                 val x = w / 2 - w * 0.048f + i * w * 0.016f
                 val tall = if (i % 3 == 0) wh * 0.22f else wh * 0.13f
-                drawLine(Color.White.copy(alpha = 0.28f), Offset(x, cy - tall), Offset(x, cy + tall), w * 0.0025f)
+                drawLine(
+                    (if (isLightMin) Color(0xFF9C8478) else Color.White).copy(alpha = 0.34f),
+                    Offset(x, cy - tall),
+                    Offset(x, cy + tall),
+                    w * 0.0025f,
+                )
             }
         }
-        drawPath(winPath, Color.White.copy(alpha = 0.18f), style = Stroke(w * 0.0035f))
+        drawPath(
+            winPath,
+            if (isCyber) cyberCyan.copy(alpha = 0.55f) else if (isLightMin) Color(0xFFDDC9C0) else Color.White.copy(alpha = 0.20f),
+            style = Stroke(w * 0.0038f),
+        )
 
-        reel(Offset(lcx, cy), hub, angleL, c.accent)
-        reel(Offset(rcx, cy), hub, angleR, c.accent)
+        // Неоновые ореолы катушек для Glassmorphism и Cyber OLED
+        if (isGlass || isCyber) {
+            val lGlow = if (isCyber) cyberCyan else c.accent
+            val rGlow = if (isCyber) cyberMagenta else c.accent
+            drawCircle(Brush.radialGradient(listOf(lGlow.copy(alpha = 0.55f), Color.Transparent), Offset(lcx, cy), hub * 2.2f), hub * 2.2f, Offset(lcx, cy))
+            drawCircle(Brush.radialGradient(listOf(rGlow.copy(alpha = 0.55f), Color.Transparent), Offset(rcx, cy), hub * 2.2f), hub * 2.2f, Offset(rcx, cy))
+        }
+
+        reel(Offset(lcx, cy), hub, angleL, if (isCyber) cyberCyan else c.accent, lightMode = isLightMin)
+        reel(Offset(rcx, cy), hub, angleR, if (isCyber) cyberMagenta else c.accent, lightMode = isLightMin)
 
         // ---- нижняя трапеция лентопротяга ----
         val tp = Path().apply {
@@ -232,17 +350,29 @@ fun Cassette(
             lineTo(w * 0.83f, h)
             close()
         }
-        drawPath(tp, Color(0xFF13151C))
-        drawPath(tp, shellRim, style = Stroke(w * 0.0035f))
-        listOf(0.30f, 0.70f).forEach { fx -> drawCircle(Color(0xFF090A0D), w * 0.02f, Offset(w * fx, h * 0.90f)) }
-        listOf(0.42f, 0.56f).forEach { fx -> drawRect(Color(0xFF090A0D), Offset(w * fx, h * 0.86f), Size(w * 0.024f, h * 0.058f)) }
-        drawLine(Color(0xFF5A3720), Offset(w * 0.25f, h * 0.985f), Offset(w * 0.75f, h * 0.985f), h * 0.012f)
+        drawPath(tp, if (isLightMin) Color(0xFFF6ECE7) else if (isCyber) Color(0xFF0A0E1B) else Color(0xFF13151C))
+        drawPath(tp, if (isCyber) cyberMagenta.copy(alpha = 0.55f) else shellRim, style = Stroke(w * 0.0035f))
+        val holeCol = if (isLightMin) Color(0xFFE0CEC5) else Color(0xFF090A0D)
+        listOf(0.30f, 0.70f).forEach { fx ->
+            if (isGlass || isCyber) {
+                val gc = if (isCyber && fx < 0.5f) cyberCyan else if (isCyber) cyberMagenta else c.accent
+                drawCircle(gc.copy(alpha = 0.32f), w * 0.036f, Offset(w * fx, h * 0.90f))
+            }
+            drawCircle(holeCol, w * 0.02f, Offset(w * fx, h * 0.90f))
+        }
+        listOf(0.42f, 0.56f).forEach { fx -> drawRect(holeCol, Offset(w * fx, h * 0.86f), Size(w * 0.024f, h * 0.058f)) }
+        drawLine(
+            if (isCyber) cyberCyan.copy(alpha = 0.65f) else if (isLightMin) Color(0xFFD5B7A9) else Color(0xFF5A3720),
+            Offset(w * 0.25f, h * 0.985f),
+            Offset(w * 0.75f, h * 0.985f),
+            h * 0.012f,
+        )
 
         // ---- маркировка ----
         val brand = measurer.measure(
             "POLISAN  ·  HIGH BIAS  ·  TYPE II",
             TextStyle(
-                color = Color.White.copy(alpha = 0.4f),
+                color = if (isLightMin) Color(0xFF8C776E) else if (isCyber) cyberCyan.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.45f),
                 fontSize = (h * 0.031f).toSp(),
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
@@ -253,31 +383,33 @@ fun Cassette(
     }
 }
 
-private fun DrawScope.screw(o: Offset, r: Float) {
-    drawCircle(Color(0xFF454B5C), r, o)
-    drawLine(Color(0xFF1B1E26), Offset(o.x - r * 0.55f, o.y), Offset(o.x + r * 0.55f, o.y), r * 0.28f)
-    drawLine(Color(0xFF1B1E26), Offset(o.x, o.y - r * 0.55f), Offset(o.x, o.y + r * 0.55f), r * 0.28f)
+private fun DrawScope.screw(o: Offset, r: Float, tint: Color = Color(0xFF454B5C)) {
+    drawCircle(tint, r, o)
+    drawLine(Color(0xFF1B1E26).copy(alpha = 0.7f), Offset(o.x - r * 0.55f, o.y), Offset(o.x + r * 0.55f, o.y), r * 0.28f)
+    drawLine(Color(0xFF1B1E26).copy(alpha = 0.7f), Offset(o.x, o.y - r * 0.55f), Offset(o.x, o.y + r * 0.55f), r * 0.28f)
 }
 
-private fun DrawScope.reel(center: Offset, r: Float, angle: Float, accent: Color) {
-    drawCircle(Color(0xFFF0F1F5), r, center)
+private fun DrawScope.reel(center: Offset, r: Float, angle: Float, accent: Color, lightMode: Boolean = false) {
+    val ringCol = if (lightMode) Color(0xFFE7D6CE) else Color(0xFFF0F1F5)
+    val spokeCol = if (lightMode) Color(0xFFCBB5AB) else Color(0xFFB5BAC7)
+    drawCircle(ringCol, r, center)
     withTransform({ rotate(angle, center) }) {
         for (i in 0 until 3) {
             val a = (i * 120.0) * PI / 180.0
             drawLine(
-                Color(0xFFB5BAC7),
+                spokeCol,
                 center,
                 Offset(center.x + (cos(a) * r * 0.82f).toFloat(), center.y + (sin(a) * r * 0.82f).toFloat()),
                 r * 0.16f,
             )
         }
-        drawCircle(Color(0xFF15171E), r * 0.46f, center)
+        drawCircle(if (lightMode) Color(0xFFFAF3EF) else Color(0xFF15171E), r * 0.46f, center)
         for (i in 0 until 6) {
             val a = (i * 60.0) * PI / 180.0
             val p1 = Offset(center.x + (cos(a) * r * 0.46f).toFloat(), center.y + (sin(a) * r * 0.46f).toFloat())
             val p2 = Offset(center.x + (cos(a) * r * 0.26f).toFloat(), center.y + (sin(a) * r * 0.26f).toFloat())
-            drawLine(Color(0xFFF0F1F5), p1, p2, r * 0.12f)
+            drawLine(if (lightMode) Color(0xFFC4ABA0) else Color(0xFFF0F1F5), p1, p2, r * 0.12f)
         }
     }
-    drawCircle(accent, r * 0.13f, center)
+    drawCircle(accent, r * 0.15f, center)
 }

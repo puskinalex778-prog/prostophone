@@ -100,6 +100,7 @@ enum class DeviceCategory(val title: String) {
     TWS("TWS / Вкладыши"),
     OVER_EAR("Полноразмерные"),
     SPEAKER("Колонки"),
+    PHONE("Марки телефонов"),
     UNIVERSAL("Общие"),
 }
 
@@ -131,7 +132,7 @@ data class StreamOption(
 data class Station(
     val id: String,
     val name: String,
-    val country: String,      // RU, US, DE, FR, KR
+    val country: String,      // ISO 3166-1 alpha-2
     val genre: String,
     val streams: List<StreamOption>,
     val custom: Boolean = false,
@@ -144,7 +145,21 @@ enum class Country(val code: String, val title: String, val flag: String) {
     US("US", "США", "🇺🇸"),
     DE("DE", "Германия", "🇩🇪"),
     FR("FR", "Франция", "🇫🇷"),
-    KR("KR", "Южная Корея", "🇰🇷");
+    KR("KR", "Южная Корея", "🇰🇷"),
+    GB("GB", "Великобритания", "🇬🇧"),
+    ES("ES", "Испания", "🇪🇸"),
+    IT("IT", "Италия", "🇮🇹"),
+    NL("NL", "Нидерланды", "🇳🇱"),
+    SE("SE", "Швеция", "🇸🇪"),
+    PL("PL", "Польша", "🇵🇱"),
+    TR("TR", "Турция", "🇹🇷"),
+    JP("JP", "Япония", "🇯🇵"),
+    IN("IN", "Индия", "🇮🇳"),
+    BR("BR", "Бразилия", "🇧🇷"),
+    MX("MX", "Мексика", "🇲🇽"),
+    CA("CA", "Канада", "🇨🇦"),
+    AU("AU", "Австралия", "🇦🇺"),
+    ZA("ZA", "ЮАР", "🇿🇦");
 
     companion object {
         fun of(code: String?): Country? = entries.firstOrNull { it.code.equals(code, true) }
@@ -152,31 +167,55 @@ enum class Country(val code: String, val title: String, val flag: String) {
 }
 
 /** Кнопки настраиваемой нижней панели полноэкранного плеера. */
-enum class PlayerDockAction(val title: String) {
-    VOICE("Голос"),
-    EQ("EQ"),
-    TIMER("Таймер"),
-    OUTPUT("Вывод"),
-    RADIO("Радио"),
-    PLAYLISTS("Плейлисты"),
-    QUEUE("Очередь"),
-    LYRICS("Текст"),
-    SPEED("Скорость"),
-    VISUALIZER("Визуал"),
-    BOOKMARK("Закладки"),
-    NOTE("Заметка"),
-    AMBIENCE("Атмосфера"),
-    CAR_MODE("Авто"),
-    INFO("Инфо");
+enum class PlayerDockAction(val title: String, val category: String) {
+    VOICE("Голос", "Звук и DSP"),
+    EQ("EQ", "Звук и DSP"),
+    SPEED("Скорость", "Звук и DSP"),
+    BASS_BOOST("Бас+", "Звук и DSP"),
+    STEM_MODE("Партии", "Звук и DSP"),
+    NIGHT_MODE("Ночной", "Звук и DSP"),
+    MONO("Моно", "Звук и DSP"),
+    NORMALIZE("Норм.", "Звук и DSP"),
+    CROSSFADE("Переход", "Звук и DSP"),
+    AUDIO_QUALITY("DSP", "Звук и DSP"),
+    OUTPUT("Вывод", "Звук и DSP"),
+
+    AB_LOOP("Повтор A-B", "Повтор и управление"),
+    TIMER("Таймер", "Повтор и управление"),
+    SHUFFLE("Микс", "Повтор и управление"),
+    REPEAT("Повтор", "Повтор и управление"),
+    AMBIENCE("Атмосфера", "Повтор и управление"),
+    AMBIENCE_TOGGLE("Фон вкл", "Повтор и управление"),
+    CAR_MODE("Авто", "Повтор и управление"),
+
+    VISUALIZER("Визуал", "Сцена и визуал"),
+    STAGE("Экран", "Сцена и визуал"),
+    NEXT_VIZ("Сцена+", "Сцена и визуал"),
+    FULLSCREEN_VIZ("Во весь", "Сцена и визуал"),
+    RHYTHM("Ритм", "Сцена и визуал"),
+    BPM_KEY("Темп", "Сцена и визуал"),
+
+    FAVORITE("Лайк", "Трек и медиатека"),
+    ADD_PLAYLIST("В список", "Трек и медиатека"),
+    PLAYLISTS("Плейлисты", "Трек и медиатека"),
+    QUEUE("Очередь", "Трек и медиатека"),
+    LYRICS("Текст", "Трек и медиатека"),
+    BOOKMARK("Закладки", "Трек и медиатека"),
+    NOTE("Заметка", "Трек и медиатека"),
+    SHARE("Поделиться", "Трек и медиатека"),
+    RADIO("Радио", "Трек и медиатека"),
+    STATS("Топ", "Трек и медиатека"),
+    INFO("Инфо", "Трек и медиатека");
 
     companion object {
+        const val MAX_DOCK_ACTIONS = 6
         val defaultDock = listOf(VOICE, EQ, TIMER, OUTPUT)
 
         fun parseList(csv: String): List<PlayerDockAction> {
             val parsed = csv.split(',')
                 .mapNotNull { token -> entries.firstOrNull { it.name == token.trim() } }
                 .distinct()
-                .take(5)
+                .take(MAX_DOCK_ACTIONS)
             return if (parsed.size >= 2) parsed else defaultDock
         }
     }

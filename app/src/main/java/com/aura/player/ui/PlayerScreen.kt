@@ -1,5 +1,6 @@
 package com.aura.player.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -7,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,9 +20,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -52,11 +56,14 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
@@ -69,7 +76,6 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Tune
@@ -103,6 +109,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -111,6 +121,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,9 +130,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
+import com.aura.player.data.AudioQualityMode
 import com.aura.player.data.OutputMode
 import com.aura.player.data.PlayerDockAction
+import com.aura.player.data.StemIsolationMode
 import com.aura.player.data.Track
+import com.aura.player.playback.AbLoop
 import com.aura.player.playback.AudioEngine
 import com.aura.player.playback.NowPlaying
 import kotlinx.coroutines.delay
@@ -290,15 +305,32 @@ fun FlatPlayButton(playing: Boolean, size: Int, onClick: () -> Unit) {
     val c = LocalAura.current
     val targetCorner = when (c.style) {
         UiStyle.RETRO -> if (playing) 14f else 22f
+        UiStyle.RETRO_ANALOG, UiStyle.CYBER_OLED, UiStyle.LIGHT_MINIMAL -> 50f
         else -> if (playing) 28f else 50f
     }
     val corner by animateFloatAsState(targetCorner, spring(), label = "corner")
     val shape = RoundedCornerShape(corner.toInt())
-    val bg = if (c.style == UiStyle.GLASS) Brush.linearGradient(listOf(c.accent, c.accent2)) else SolidColor(c.accent)
+    val bg = when (c.style) {
+        UiStyle.CYBER_OLED -> Brush.linearGradient(listOf(Color(0xFFD946EF), Color(0xFF7C3AED), Color(0xFF22D3EE)))
+        UiStyle.RETRO_ANALOG -> Brush.radialGradient(listOf(Color(0xFFFFD194), Color(0xFFE86A42), Color(0xFF8C361E)))
+        UiStyle.GLASS -> Brush.linearGradient(listOf(c.accent, c.accent2))
+        else -> SolidColor(c.accent)
+    }
+    val ringMod = when (c.style) {
+        UiStyle.RETRO_ANALOG -> Modifier
+            .border(3.dp, Brush.verticalGradient(listOf(Color(0xFFE8E4DC), Color(0xFF6E6A62))), shape)
+            .shadow(6.dp, shape)
+        UiStyle.CYBER_OLED -> Modifier
+            .border(1.5.dp, Brush.linearGradient(listOf(Color(0xFF22D3EE), Color(0xFFD946EF))), shape)
+            .shadow(12.dp, shape, ambientColor = Color(0xFFD946EF), spotColor = Color(0xFF22D3EE))
+        UiStyle.GLASS -> Modifier.shadow(10.dp, shape, ambientColor = c.accent, spotColor = c.accent)
+        UiStyle.LIGHT_MINIMAL, UiStyle.SOFT -> Modifier.shadow(8.dp, shape)
+        else -> Modifier
+    }
     Box(
         Modifier
             .size(size.dp)
-            .then(if (c.style == UiStyle.SOFT) Modifier.shadow(8.dp, shape) else Modifier)
+            .then(ringMod)
             .clip(shape)
             .background(bg)
             .clickable(onClick = onClick),
@@ -308,7 +340,7 @@ fun FlatPlayButton(playing: Boolean, size: Int, onClick: () -> Unit) {
             Icon(
                 if (p) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 if (p) "Пауза" else "Играть",
-                tint = c.onAccent,
+                tint = if (c.style == UiStyle.RETRO_ANALOG) Color(0xFF1F1611) else c.onAccent,
                 modifier = Modifier.size((size * 0.5f).dp),
             )
         }
@@ -327,11 +359,14 @@ fun FullPlayer(
     onOpenRadio: () -> Unit = {},
     onOpenPlaylists: () -> Unit = {},
     onOpenCarMode: () -> Unit = {},
+    onOpenStats: () -> Unit = {},
+    onOpenTempo: () -> Unit = {},
     onCustomizeDock: () -> Unit = {},
     onPickAmbienceMp3: () -> Unit = {},
     onDeletePhysical: (Track) -> Unit = {},
 ) {
     val c = LocalAura.current
+    val ctx = LocalContext.current
     val now by AudioEngine.now.collectAsState()
     val sound by AudioEngine.sound.collectAsState()
     val out by AudioEngine.output.collectAsState()
@@ -360,10 +395,11 @@ fun FullPlayer(
     var showTrackInfo by remember { mutableStateOf(false) }
     var showNote by remember { mutableStateOf(false) }
     var showAmbience by remember { mutableStateOf(false) }
-    var showDisplayMenu by remember { mutableStateOf(false) }
-    var horizonGameMode by rememberSaveable { mutableStateOf(false) }
-    var rhythmAutoMode by rememberSaveable { mutableStateOf(false) }
+    var showDesignPicker by remember { mutableStateOf(false) }
+    var showPlayerMenu by remember { mutableStateOf(false) }
     var gameResetKey by remember { mutableIntStateOf(0) }
+    var rhythmDifficulty by rememberSaveable { mutableStateOf(RhythmDifficulty.EASY) }
+    var cinema by rememberSaveable { mutableStateOf(false) }
     var gameHud by remember { mutableStateOf(RhythmHudSnapshot()) }
     var deleteConfirmTrack by remember { mutableStateOf<Track?>(null) }
     var beat by remember { mutableFloatStateOf(0f) }
@@ -371,13 +407,127 @@ fun FullPlayer(
     val animDismissY by animateFloatAsState(dismissDragY, spring(stiffness = 700f), label = "dismissY")
 
     val stage = settings.playerStage
-    val vizType = settings.visualizer
-    val isInteractiveGame = stage == 2 && (
-        (vizType == VisualizerType.MIRROR && horizonGameMode) ||
-            (vizType == VisualizerType.RHYTHM && !rhythmAutoMode)
-        )
+    val isInteractiveGame = stage == 3 && !showVizPicker
 
-    Box(Modifier.fillMaxSize()) {
+    BackHandler(enabled = cinema && (stage == 2 || stage == 3)) { cinema = false }
+    if (cinema && (stage == 2 || stage == 3)) {
+        val isRhythmCinema = stage == 3
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            AudioVisualizer(
+                type = if (isRhythmCinema) VisualizerType.RHYTHM else settings.visualizer,
+                playing = now.isPlaying,
+                modifier = Modifier.fillMaxSize(),
+                bands = 48,
+                large = true,
+                ledDeckSparks = settings.ledDeckSparks,
+                interactiveGame = isRhythmCinema,
+                fullscreenGame = isRhythmCinema,
+                gameResetKey = gameResetKey,
+                difficulty = rhythmDifficulty,
+                onHudUpdate = { gameHud = it },
+            )
+            if (isRhythmCinema) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xD90A0F1D))
+                                .border(1.dp, c.accent.copy(alpha = 0.7f), RoundedCornerShape(50))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text("${gameHud.score}", style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace, color = Color.White, fontWeight = FontWeight.Black)
+                            if (gameHud.combo > 1) {
+                                Text("×${gameHud.combo}", style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace, color = Color(0xFFFDE047), fontWeight = FontWeight.Black)
+                            }
+                            Text("${gameHud.accuracy}%", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, color = c.accent)
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                "Сбросить счёт",
+                                tint = c.textDim,
+                                modifier = Modifier.size(20.dp).clickable {
+                                    gameResetKey++
+                                    gameHud = RhythmHudSnapshot()
+                                },
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(c.surfaceSolid.copy(alpha = 0.88f)),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = { AudioEngine.toggle() }) {
+                                Icon(if (now.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Пауза / Играть", tint = c.text)
+                            }
+                            IconButton(onClick = { cinema = false }) {
+                                Icon(Icons.Rounded.FullscreenExit, "Выйти из полного экрана", tint = c.text)
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FlatSegmentedControl(
+                            options = RhythmDifficulty.entries.map { it.title },
+                            selectedIndex = rhythmDifficulty.ordinal,
+                            onSelect = {
+                                rhythmDifficulty = RhythmDifficulty.entries[it]
+                                gameHud = RhythmHudSnapshot()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        val fsStatus = when {
+                            !now.isPlaying -> "Пауза"
+                            !gameHud.ready -> "Ловим ритм…"
+                            gameHud.lastJudge.isNotBlank() -> gameHud.lastJudge
+                            else -> "Жмите круги!"
+                        }
+                        Text(
+                            fsStatus,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (gameHud.lastJudge.isNotBlank()) gameHud.judgeColor else Color.White,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xE6101322))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)
+                        .clip(RoundedCornerShape(24.dp)).background(c.surfaceSolid.copy(alpha = 0.91f)),
+                ) {
+                    IconButton(onClick = { vm.setVisualizer(settings.visualizer.next()) }) {
+                        Icon(Icons.Rounded.NavigateNext, "Следующая сцена", tint = c.text)
+                    }
+                    IconButton(onClick = { cinema = false }) {
+                        Icon(Icons.Rounded.FullscreenExit, "Закрыть полноэкранный визуал", tint = c.text)
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val shortScreen = maxHeight < 660.dp
+        val narrowPlayer = maxWidth < 375.dp
         StyleBackdrop()
 
         Column(
@@ -386,7 +536,8 @@ fun FullPlayer(
                 .offset { IntOffset(0, animDismissY.roundToInt()) }
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp),
+                .then(if (shortScreen) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // ---- верхняя область со свайпом вниз, индикатором таймера справа вверху и переключателем Кассета | Обложка | Визуал ----
@@ -444,92 +595,64 @@ fun FullPlayer(
                     IconButton(onClick = onClose) {
                         Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть", tint = c.text, modifier = Modifier.size(30.dp))
                     }
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        val stageTitle = when (stage) {
-                            0 -> "Кассета"
-                            1 -> "Обложка"
-                            else -> "Визуал"
-                        }
-                        Box {
-                            Row(
-                                Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(c.surface)
-                                    .border(c.borderWidth, c.border, RoundedCornerShape(50))
-                                    .clickable { showDisplayMenu = true }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(Icons.Rounded.Layers, null, tint = c.accent, modifier = Modifier.size(16.dp))
-                                Text(
-                                    "Отображение · $stageTitle",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = c.text,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = c.textDim, modifier = Modifier.size(16.dp))
-                            }
-                            DropdownMenu(
-                                expanded = showDisplayMenu,
-                                onDismissRequest = { showDisplayMenu = false },
-                                containerColor = c.surfaceSolid,
-                            ) {
-                                listOf(
-                                    Triple(0, "Кассета", Icons.Rounded.Album),
-                                    Triple(1, "Обложка", Icons.Rounded.Image),
-                                    Triple(2, "Визуал", Icons.Rounded.AutoAwesome),
-                                ).forEach { (idx, label, ic) ->
-                                    val sel = stage == idx
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                label,
-                                                color = if (sel) c.accent else c.text,
-                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                                            )
-                                        },
-                                        leadingIcon = { Icon(ic, null, tint = if (sel) c.accent else c.textDim, modifier = Modifier.size(20.dp)) },
-                                        trailingIcon = if (sel) {
-                                            { Icon(Icons.Rounded.Check, null, tint = c.accent, modifier = Modifier.size(18.dp)) }
-                                        } else null,
-                                        onClick = {
-                                            vm.setPlayerStage(idx)
-                                            showDisplayMenu = false
-                                        },
-                                    )
-                                }
-                                HorizontalDivider(color = c.border)
-                                DropdownMenuItem(
-                                    text = { Text("Стиль визуала (${vizType.title})", color = c.text) },
-                                    leadingIcon = { Icon(Icons.Rounded.GraphicEq, null, tint = c.accent, modifier = Modifier.size(20.dp)) },
-                                    onClick = {
-                                        showDisplayMenu = false
-                                        showVizPicker = true
-                                    },
-                                )
-                            }
+                    FlatSegmentedControl(
+                        options = if (narrowPlayer) listOf("Лента", "Арт", "Сцена", "Ритм")
+                        else listOf("Кассета", "Арт", "Визуал", "Ритм"),
+                        selectedIndex = stage,
+                        onSelect = vm::setPlayerStage,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!now.isRadio) {
+                        IconButton(onClick = { showQueue = true }, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Очередь", tint = c.text)
                         }
                     }
-                    IconButton(onClick = { if (!now.isRadio) showQueue = true else onClose() }) {
-                        Icon(
-                            if (!now.isRadio) Icons.AutoMirrored.Rounded.QueueMusic else Icons.Rounded.Radio,
-                            "Очередь",
-                            tint = c.text,
-                        )
+                    Box {
+                        IconButton(onClick = { showPlayerMenu = true }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Rounded.MoreVert, "Инструменты плеера", tint = c.text)
+                        }
+                        DropdownMenu(
+                            expanded = showPlayerMenu,
+                            onDismissRequest = { showPlayerMenu = false },
+                            containerColor = c.surfaceSolid,
+                        ) {
+                            val actions = buildList<Pair<String, () -> Unit>> {
+                                add("Дизайн плеера (4 стиля)" to { showDesignPicker = true })
+                                add("Радио" to { onClose(); onOpenRadio() })
+                                add("Выбрать визуализацию" to { vm.setPlayerStage(2); showVizPicker = true })
+                                add("Плейлисты" to { onClose(); onOpenPlaylists() })
+                                add("Таймер сна" to { showSleep = true })
+                                add("Вывод звука" to { showOutput = true })
+                                if (!now.isRadio) add("Скорость воспроизведения" to { showSpeed = true })
+                                add("Атмосфера" to { showAmbience = true })
+                                if (sound.anyAmbience || !sound.ambienceEnabled) {
+                                    val action = if (sound.ambienceEnabled) "Выключить атмосферу" else "Включить атмосферу"
+                                    add(action to { AudioEngine.setAmbienceEnabled(!sound.ambienceEnabled) })
+                                }
+                                if (now.track != null) {
+                                    add("Текст песни" to { showLyrics = true })
+                                    add("Закладки" to { showBookmarks = true })
+                                    add("О треке" to { showTrackInfo = true })
+                                }
+                                add("Настроить панель" to onCustomizeDock)
+                            }
+                            actions.forEach { (label, action) ->
+                                DropdownMenuItem(
+                                    text = { Text(label, color = c.text) },
+                                    onClick = { showPlayerMenu = false; action() },
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             // ---- центральная сцена (горизонтальный свайп = трек, свайп вниз = свернуть) ----
             Box(
-                Modifier
-                    .weight(1f)
+                (if (shortScreen) Modifier.height(if (stage == 1) 250.dp else 228.dp) else Modifier.weight(1f))
                     .fillMaxWidth()
                     .then(
-                        if (isInteractiveGame) Modifier else Modifier.pointerInput(now.isRadio) {
+                        if (isInteractiveGame || shortScreen) Modifier else Modifier.pointerInput(now.isRadio) {
                             var dx = 0f
                             var lockedAxis = 0
                             detectDragGestures(
@@ -611,14 +734,14 @@ fun FullPlayer(
                             }
                         }
                         else -> {
-                            // Большой полноразмерный частотный визуализатор + переключатель 9 режимов
+                            val vizType = if (stg == 3) VisualizerType.RHYTHM else settings.visualizer
+                            val gamePlaying = stg == 3 && isInteractiveGame
                             Column(
                                 Modifier.fillMaxSize().padding(vertical = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 FlatCard(
                                     Modifier.weight(1f).fillMaxWidth(),
-                                    onClick = if (isInteractiveGame) null else ({ vm.cycleVisualizer() }),
                                     padding = PaddingValues(6.dp),
                                 ) {
                                     Box(Modifier.fillMaxSize()) {
@@ -629,13 +752,14 @@ fun FullPlayer(
                                             bands = 40,
                                             large = true,
                                             ledDeckSparks = settings.ledDeckSparks,
-                                            interactiveGame = isInteractiveGame,
+                                            interactiveGame = gamePlaying,
                                             gameResetKey = gameResetKey,
+                                            difficulty = if (stg == 3) rhythmDifficulty else RhythmDifficulty.NORMAL,
                                             onHudUpdate = { gameHud = it },
-                                            onBeat = { beat = it },
+                                            enabled = !showVizPicker,
                                         )
                                         // ---- HUD счёта и комбо в режиме ритм-игры ----
-                                        if (isInteractiveGame) {
+                                        if (gamePlaying) {
                                             Row(
                                                 Modifier
                                                     .align(Alignment.TopStart)
@@ -674,25 +798,30 @@ fun FullPlayer(
                                                     "Сбросить счёт",
                                                     tint = c.textDim,
                                                     modifier = Modifier
-                                                        .size(15.dp)
+                                                        .size(22.dp)
                                                         .clickable {
                                                             gameResetKey++
                                                             gameHud = RhythmHudSnapshot()
                                                         },
                                                 )
                                             }
-                                            if (gameHud.lastJudge.isNotBlank()) {
+                                            val gameStatus = when {
+                                                !now.isPlaying -> "Включите трек"
+                                                !gameHud.ready -> "Определяем темп…"
+                                                gameHud.lastJudge.isNotBlank() -> gameHud.lastJudge
+                                                gameHud.score == 0 -> "Нажмите цветной лад у линии"
+                                                else -> ""
+                                            }
+                                            if (gameStatus.isNotBlank()) {
                                                 Text(
-                                                    gameHud.lastJudge,
+                                                    gameStatus,
                                                     style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = if (gameHud.lastJudge.contains("МИМО") || gameHud.lastJudge.contains("СЛИШКОМ")) Color(0xFFFB7185) else Color(0xFFFDE047),
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopCenter)
-                                                        .padding(top = 40.dp)
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (gameHud.lastJudge.isNotBlank()) gameHud.judgeColor else Color.White,
+                                                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                                                         .clip(RoundedCornerShape(50))
-                                                        .background(Color(0xBB090E1B))
-                                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                                        .background(Color(0xE6101322))
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp),
                                                 )
                                             }
                                         }
@@ -718,102 +847,56 @@ fun FullPlayer(
                                                     fontWeight = FontWeight.Bold,
                                                 )
                                             }
-                                        } else if (vizType == VisualizerType.MIRROR) {
-                                            Row(
-                                                Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(8.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Row(
-                                                    Modifier
-                                                        .clip(RoundedCornerShape(50))
-                                                        .background(if (horizonGameMode) c.accent else Color(0xCC0D1322))
-                                                        .border(1.dp, if (horizonGameMode) c.accent else c.border, RoundedCornerShape(50))
-                                                        .clickable {
-                                                            horizonGameMode = !horizonGameMode
-                                                            gameResetKey++
-                                                            gameHud = RhythmHudSnapshot()
-                                                        }
-                                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                ) {
-                                                    Icon(
-                                                        Icons.Rounded.SportsEsports,
-                                                        null,
-                                                        tint = if (horizonGameMode) c.onAccent else c.accent,
-                                                        modifier = Modifier.size(14.dp),
-                                                    )
-                                                    Text(
-                                                        if (horizonGameMode) "Игра: Вкл" else "Играть",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = if (horizonGameMode) c.onAccent else c.accent,
-                                                        fontWeight = FontWeight.Bold,
-                                                    )
-                                                }
-                                                Row(
-                                                    Modifier
-                                                        .clip(RoundedCornerShape(50))
-                                                        .background(Color(0xCC0D1322))
-                                                        .border(1.dp, c.border, RoundedCornerShape(50))
-                                                        .clickable {
-                                                            rhythmAutoMode = false
-                                                            gameResetKey++
-                                                            gameHud = RhythmHudSnapshot()
-                                                            vm.setVisualizer(VisualizerType.RHYTHM)
-                                                        }
-                                                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text(
-                                                        "Круги",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = Color(0xFFFDE047),
-                                                        fontWeight = FontWeight.Bold,
-                                                    )
-                                                }
-                                            }
-                                        } else if (vizType == VisualizerType.RHYTHM) {
-                                            Row(
-                                                Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(8.dp)
-                                                    .clip(RoundedCornerShape(50))
-                                                    .background(if (!rhythmAutoMode) c.accent else Color(0xCC0D1322))
-                                                    .border(1.dp, if (!rhythmAutoMode) c.accent else c.border, RoundedCornerShape(50))
-                                                    .clickable {
-                                                        rhythmAutoMode = !rhythmAutoMode
-                                                        gameResetKey++
-                                                        gameHud = RhythmHudSnapshot()
-                                                    }
-                                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.SportsEsports,
-                                                    null,
-                                                    tint = if (!rhythmAutoMode) c.onAccent else c.accent,
-                                                    modifier = Modifier.size(14.dp),
-                                                )
-                                                Text(
-                                                    if (!rhythmAutoMode) "Режим: Игра" else "Режим: Авто",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (!rhythmAutoMode) c.onAccent else c.accent,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                            }
                                         }
                                     }
                                 }
-                                Row(
-                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    VisualizerType.entries.forEach { vt ->
-                                        FlatChip(vt.title, vizType == vt, onClick = { vm.setVisualizer(vt) })
+                                if (stg == 3) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FlatSegmentedControl(
+                                            options = RhythmDifficulty.entries.map { it.title },
+                                            selectedIndex = rhythmDifficulty.ordinal,
+                                            onSelect = {
+                                                rhythmDifficulty = RhythmDifficulty.entries[it]
+                                                gameHud = RhythmHudSnapshot()
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Box(
+                                            Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(c.controlRadius))
+                                                .background(c.surface)
+                                                .border(c.borderWidth, c.border, RoundedCornerShape(c.controlRadius))
+                                                .clickable { cinema = true },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.Fullscreen, "Игра на весь экран", tint = c.accent, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                } else {
+                                    FlatCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Row(
+                                                Modifier.weight(1f)
+                                                    .clickable(role = Role.Button, onClickLabel = "Выбрать визуализацию") { showVizPicker = true }
+                                                    .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Tune, null, tint = c.accent, modifier = Modifier.size(18.dp))
+                                                Text(vizType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            IconButton(onClick = { vm.setVisualizer(vizType.next()) }, modifier = Modifier.size(44.dp)) {
+                                                Icon(Icons.Rounded.NavigateNext, "Следующая сцена", tint = c.textDim)
+                                            }
+                                            IconButton(onClick = { cinema = true }, modifier = Modifier.size(44.dp)) {
+                                                Icon(Icons.Rounded.Fullscreen, "На весь экран", tint = c.textDim)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -859,14 +942,14 @@ fun FullPlayer(
                 }
             }
 
-            // ---- строка качества AIMP + быстрый выбор вывода (Динамик / Наушники) ----
+            // Вывод звука и анализ трека.
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
-                    Modifier
+                    Modifier.weight(1f, fill = false)
                         .clip(RoundedCornerShape(8.dp))
                         .background(c.surface)
                         .border(c.borderWidth, c.border, RoundedCornerShape(8.dp))
@@ -916,88 +999,72 @@ fun FullPlayer(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                if (!now.isRadio) {
-                    val aStart = ab.aMs
-                    val abLabel = when {
-                        ab.active -> "A–B ✓"
-                        aStart != null -> "A: ${fmtTime(aStart)} → B?"
-                        else -> "A–B"
-                    }
-                    Text(
-                        abLabel,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = if (ab.aMs != null) c.onAccent else c.textDim,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (ab.aMs != null) c.accent else c.surface)
-                            .border(c.borderWidth, if (ab.aMs != null) c.accent else c.border, RoundedCornerShape(8.dp))
-                            .clickable { AudioEngine.tapAbLoop() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
+                if (!now.isRadio) LoopButton(ab, enabled = dur > 0, compact = narrowPlayer)
             }
-
-            // ---- компактный частотный визуализатор (в режимах Кассета и Обложка) ----
-            if (stage != 2) {
-                Spacer(Modifier.height(10.dp))
-                FlatCard(
-                    Modifier.fillMaxWidth(),
-                    onClick = { vm.cycleVisualizer() },
-                    padding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                ) {
-                    Box(Modifier.fillMaxWidth()) {
-                        AudioVisualizer(
-                            type = vizType,
-                            playing = now.isPlaying,
-                            modifier = Modifier.fillMaxWidth().height(38.dp),
-                            bands = 40,
-                            large = false,
-                            ledDeckSparks = settings.ledDeckSparks,
-                            onBeat = { beat = it },
-                        )
-                        Text(
-                            vizType.title,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = c.textDim.copy(alpha = 0.75f),
-                            modifier = Modifier.align(Alignment.TopEnd),
-                        )
-                    }
-                }
-            }
-
             Spacer(Modifier.height(6.dp))
+
+            val spectrumShape = RoundedCornerShape(if (c.style == UiStyle.CYBER_OLED) 18.dp else c.cardRadius)
+            val spectrumBg = when (c.style) {
+                UiStyle.RETRO_ANALOG -> Color(0xFF14110E)
+                UiStyle.CYBER_OLED -> Color(0xFF04060D)
+                else -> c.surface
+            }
+            val spectrumBorder = when (c.style) {
+                UiStyle.CYBER_OLED -> Brush.horizontalGradient(listOf(Color(0xFF22D3EE), Color(0xFFD946EF)))
+                UiStyle.RETRO_ANALOG -> SolidColor(Color(0xFF5A554D))
+                else -> SolidColor(c.border)
+            }
+            Box(
+                Modifier.fillMaxWidth()
+                    .clip(spectrumShape)
+                    .background(spectrumBg)
+                    .border(if (c.style == UiStyle.CYBER_OLED || c.style == UiStyle.RETRO_ANALOG) 1.5.dp else c.borderWidth, spectrumBorder, spectrumShape)
+                    .padding(horizontal = if (c.style == UiStyle.RETRO_ANALOG) 6.dp else 12.dp, vertical = if (c.style == UiStyle.RETRO_ANALOG) 5.dp else 8.dp),
+            ) {
+                AudioVisualizer(
+                    type = VisualizerType.BARS,
+                    playing = now.isPlaying,
+                    modifier = Modifier.fillMaxWidth().height(if (shortScreen) 32.dp else if (c.style == UiStyle.RETRO_ANALOG) 46.dp else 40.dp),
+                    bands = 32,
+                    enabled = !showVizPicker,
+                    onBeat = { beat = it },
+                )
+            }
 
             // ---- прогресс или битрейт радио ----
             if (now.isRadio) {
                 RadioBitrateRow(now)
             } else {
                 val value = seeking ?: if (dur > 0) pos.toFloat() / dur else 0f
-                Slider(
-                    value = value.coerceIn(0f, 1f),
-                    onValueChange = { seeking = it },
-                    onValueChangeFinished = { seeking?.let { AudioEngine.seekTo((it * dur).toLong()) }; seeking = null },
-                    colors = SliderDefaults.colors(
-                        thumbColor = c.accent,
-                        activeTrackColor = c.accent,
-                        inactiveTrackColor = c.surface2,
-                    ),
-                )
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = value.coerceIn(0f, 1f),
+                        onValueChange = { seeking = it },
+                        onValueChangeFinished = {
+                            seeking?.let { AudioEngine.seekTo((it * dur).toLong()) }
+                            seeking = null
+                        },
+                        enabled = dur > 0L,
+                        colors = SliderDefaults.colors(
+                            thumbColor = c.accent,
+                            activeTrackColor = c.accent,
+                            inactiveTrackColor = c.surface2,
+                        ),
+                    )
+                    if (dur > 0 && ab.aMs != null) LoopRange(ab, dur, Modifier.matchParentSize())
+                }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val curMs = (seeking?.let { (it * dur).toLong() }) ?: pos
+                    val curMs = seeking?.let { (it * dur).toLong() } ?: pos
                     Text(fmtTime(curMs), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, color = c.textDim)
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { AudioEngine.seekBy(-10_000L) }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.Replay10, "-10 сек", tint = c.textDim, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = { AudioEngine.seekBy(-10_000L) }, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Rounded.Replay10, "Назад на 10 секунд", tint = c.textDim, modifier = Modifier.size(20.dp))
                     }
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(onClick = { AudioEngine.seekBy(10_000L) }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.Forward10, "+10 сек", tint = c.textDim, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = { AudioEngine.seekBy(10_000L) }, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Rounded.Forward10, "Вперёд на 10 секунд", tint = c.textDim, modifier = Modifier.size(20.dp))
                     }
                     Spacer(Modifier.weight(1f))
-                    Text(if (dur > 0) fmtTime(dur) else "0:00", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, color = c.textDim)
+                    Text(fmtTime(dur), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, color = c.textDim)
                 }
             }
 
@@ -1041,14 +1108,16 @@ fun FullPlayer(
 
             // ---- настраиваемая нижняя панель инструментов (удержание = настроить) ----
             val voiceActive = sound.voice.ordinal != 0 || sound.pitchSemis != 0f || sound.speed != 1f
-            val stemActive = sound.stemMode != com.aura.player.data.StemIsolationMode.OFF
+            val stemActive = sound.stemMode != StemIsolationMode.OFF
             val devEqActive = sound.deviceEqEnabled && sound.activeDeviceProfile != null
             val eqActive = stemActive || devEqActive || (sound.eqOn && (sound.gains.any { it != 0f } || sound.bass > 0f))
             val trackUri = now.track?.uri
             val hasBookmarks = trackUri != null && allBookmarks.any { it.trackUri == trackUri }
+            val dockCompact = settings.dockActions.size >= 5
+            val dockUltraCompact = settings.dockActions.size >= 6
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (settings.dockActions.size >= 5) 6.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (dockUltraCompact) 4.dp else if (dockCompact) 6.dp else 8.dp),
             ) {
                 settings.dockActions.forEach { action ->
                     val (label, active) = when (action) {
@@ -1086,12 +1155,64 @@ fun FullPlayer(
                         PlayerDockAction.AMBIENCE -> action.title to sound.anyAmbience
                         PlayerDockAction.CAR_MODE -> action.title to false
                         PlayerDockAction.INFO -> action.title to false
+                        PlayerDockAction.AB_LOOP -> {
+                            val lbl = when {
+                                ab.active -> "A-B ✓"
+                                ab.aMs != null -> "A→B"
+                                else -> "A-B"
+                            }
+                            lbl to (ab.aMs != null)
+                        }
+                        PlayerDockAction.BASS_BOOST -> {
+                            val db = sound.bass.roundToInt()
+                            (if (db > 0) "Бас+$db" else action.title) to (db > 0)
+                        }
+                        PlayerDockAction.STEM_MODE -> (if (stemActive) sound.stemMode.shortTitle else action.title) to stemActive
+                        PlayerDockAction.NIGHT_MODE -> action.title to sound.nightMode
+                        PlayerDockAction.MONO -> action.title to sound.mono
+                        PlayerDockAction.NORMALIZE -> action.title to sound.normalize
+                        PlayerDockAction.CROSSFADE -> action.title to settings.autoCrossfade
+                        PlayerDockAction.AUDIO_QUALITY -> sound.quality.badge.substringBefore(' ') to (sound.quality == AudioQualityMode.STUDIO_FLOAT)
+                        PlayerDockAction.SHUFFLE -> action.title to (now.shuffle && !now.isRadio)
+                        PlayerDockAction.REPEAT -> {
+                            val lbl = when (now.repeat) {
+                                Player.REPEAT_MODE_ONE -> "1 трек"
+                                Player.REPEAT_MODE_ALL -> "Все"
+                                else -> action.title
+                            }
+                            lbl to (now.repeat != Player.REPEAT_MODE_OFF && !now.isRadio)
+                        }
+                        PlayerDockAction.AMBIENCE_TOGGLE -> (if (sound.ambienceEnabled && sound.anyAmbience) "Фон" else "Фон выкл") to (sound.ambienceEnabled && sound.anyAmbience)
+                        PlayerDockAction.STAGE -> {
+                            val lbl = when (stage) {
+                                0 -> "Кассета"
+                                1 -> "Арт"
+                                2 -> "Визуал"
+                                else -> "Ритм"
+                            }
+                            lbl to (stage != 0)
+                        }
+                        PlayerDockAction.NEXT_VIZ -> action.title to (stage == 2)
+                        PlayerDockAction.FULLSCREEN_VIZ -> action.title to cinema
+                        PlayerDockAction.RHYTHM -> action.title to (stage == 3)
+                        PlayerDockAction.BPM_KEY -> {
+                            val bVal = trackAnalysis?.overallBpm?.takeIf { it in 60..200 } ?: liveBpm.takeIf { it in 60..195 } ?: 0
+                            (if (bVal > 0) "$bVal" else action.title) to (bVal > 0)
+                        }
+                        PlayerDockAction.FAVORITE -> {
+                            val liked = if (now.isRadio) now.station?.id in favs else (trackUri != null && trackUri in favTracks)
+                            action.title to liked
+                        }
+                        PlayerDockAction.ADD_PLAYLIST -> action.title to false
+                        PlayerDockAction.SHARE -> action.title to false
+                        PlayerDockAction.STATS -> action.title to false
                     }
                     ToolButton(
                         icon = dockActionIcon(action, out.mode),
                         label = label,
                         active = active,
-                        compact = settings.dockActions.size >= 5,
+                        compact = dockCompact,
+                        ultraCompact = dockUltraCompact,
                         modifier = Modifier.weight(1f),
                         onClick = {
                             when (action) {
@@ -1110,6 +1231,51 @@ fun FullPlayer(
                                 PlayerDockAction.AMBIENCE -> showAmbience = true
                                 PlayerDockAction.CAR_MODE -> onOpenCarMode()
                                 PlayerDockAction.INFO -> if (now.track != null) showTrackInfo = true else showOutput = true
+                                PlayerDockAction.AB_LOOP -> if (!now.isRadio && dur > 0) AudioEngine.tapAbLoop()
+                                PlayerDockAction.BASS_BOOST -> {
+                                    val nextBass = when {
+                                        sound.bass < 3f -> 6f
+                                        sound.bass < 8f -> 10f
+                                        else -> 0f
+                                    }
+                                    AudioEngine.setBass(nextBass)
+                                }
+                                PlayerDockAction.STEM_MODE -> {
+                                    val modes = StemIsolationMode.entries
+                                    AudioEngine.setStemMode(modes[(sound.stemMode.ordinal + 1) % modes.size])
+                                }
+                                PlayerDockAction.NIGHT_MODE -> AudioEngine.setNightMode(!sound.nightMode)
+                                PlayerDockAction.MONO -> AudioEngine.setMono(!sound.mono)
+                                PlayerDockAction.NORMALIZE -> AudioEngine.setNormalize(!sound.normalize)
+                                PlayerDockAction.CROSSFADE -> vm.setAutoCrossfade(!settings.autoCrossfade)
+                                PlayerDockAction.AUDIO_QUALITY -> {
+                                    val modes = AudioQualityMode.entries
+                                    AudioEngine.setAudioQuality(modes[(sound.quality.ordinal + 1) % modes.size])
+                                }
+                                PlayerDockAction.SHUFFLE -> if (!now.isRadio) AudioEngine.toggleShuffle()
+                                PlayerDockAction.REPEAT -> if (!now.isRadio) AudioEngine.cycleRepeat()
+                                PlayerDockAction.AMBIENCE_TOGGLE -> {
+                                    if (!sound.anyAmbienceLayers && sound.customAmbUri.isBlank()) showAmbience = true
+                                    else AudioEngine.setAmbienceEnabled(!sound.ambienceEnabled)
+                                }
+                                PlayerDockAction.STAGE -> vm.setPlayerStage((stage + 1) % 4)
+                                PlayerDockAction.NEXT_VIZ -> {
+                                    vm.setPlayerStage(2)
+                                    vm.cycleVisualizer()
+                                }
+                                PlayerDockAction.FULLSCREEN_VIZ -> {
+                                    vm.setPlayerStage(2)
+                                    cinema = true
+                                }
+                                PlayerDockAction.RHYTHM -> vm.setPlayerStage(3)
+                                PlayerDockAction.BPM_KEY -> onOpenTempo()
+                                PlayerDockAction.FAVORITE -> {
+                                    if (now.isRadio) now.station?.let { vm.toggleFav(it) }
+                                    else now.track?.let { vm.toggleFavoriteTrack(it.uri) }
+                                }
+                                PlayerDockAction.ADD_PLAYLIST -> if (!now.isRadio && now.track != null) showPlaylistAdd = true
+                                PlayerDockAction.SHARE -> now.track?.let { shareAudio(ctx, it) }
+                                PlayerDockAction.STATS -> onOpenStats()
                             }
                         },
                         onLongClick = onCustomizeDock,
@@ -1156,6 +1322,7 @@ fun FullPlayer(
         }
     }
     if (showAmbience) AmbienceMixerSheet(onPickCustomMp3 = onPickAmbienceMp3) { showAmbience = false }
+    if (showDesignPicker) PlayerDesignSheet(vm = vm, currentStyle = settings.style) { showDesignPicker = false }
     deleteConfirmTrack?.let { tr ->
         ConfirmPhysicalDeleteDialog(
             track = tr,
@@ -1171,36 +1338,292 @@ fun FullPlayer(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun LoopButton(loop: AbLoop, enabled: Boolean, compact: Boolean = false) {
+    val c = LocalAura.current
+    val a = loop.aMs
+    val b = loop.bMs
+    val shape = RoundedCornerShape(8.dp)
+    val actionLabel = when {
+        loop.active -> "Выключить повтор фрагмента"
+        a != null -> "Поставить точку B"
+        else -> "Поставить точку A"
+    }
+    val label = when {
+        a != null && b != null -> if (compact) "A-B ✓" else "A-B · ${fmtTime(a)}–${fmtTime(b)}"
+        a != null -> if (compact) "A→B" else "A ${fmtTime(a)} → B"
+        else -> "A-B"
+    }
+    val bg = when {
+        loop.active -> c.accent
+        a != null -> c.accentSoft
+        else -> c.surface
+    }
+    val borderCol = if (a != null) c.accent else c.border
+    val textCol = when {
+        loop.active -> c.onAccent
+        a != null -> c.accent
+        enabled -> c.textDim
+        else -> c.textDim.copy(alpha = 0.45f)
+    }
+    Row(
+        Modifier
+            .clip(shape)
+            .background(bg)
+            .border(c.borderWidth, borderCol, shape)
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = actionLabel,
+                onClick = AudioEngine::tapAbLoop,
+                onLongClick = { if (a != null) AudioEngine.clearAbLoop() },
+            )
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (a != null) {
+            Box(
+                Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(if (loop.active) c.onAccent else c.accent),
+            )
+        }
+        Text(
+            label,
+            color = textCol,
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun LoopRange(loop: AbLoop, duration: Long, modifier: Modifier = Modifier) {
+    val c = LocalAura.current
+    val a = loop.aMs ?: return
+    Canvas(modifier) {
+        val inset = 10.dp.toPx()
+        val span = (size.width - 2 * inset).coerceAtLeast(0f)
+        val startX = inset + span * (a.toFloat() / duration).coerceIn(0f, 1f)
+        val cy = center.y
+        val tickHalf = 9.dp.toPx()
+        val stroke = 2.2.dp.toPx()
+        val dotR = 3.2.dp.toPx()
+        val b = loop.bMs
+        if (b != null) {
+            val endX = inset + span * (b.toFloat() / duration).coerceIn(0f, 1f)
+            val segW = (endX - startX).coerceAtLeast(2f)
+            // Светящаяся подсветка зацикленного фрагмента прямо на дорожке
+            drawRoundRect(
+                c.accent.copy(alpha = 0.28f),
+                Offset(startX, cy - 6.dp.toPx()),
+                Size(segW, 12.dp.toPx()),
+                CornerRadius(6.dp.toPx()),
+            )
+            drawLine(c.accent, Offset(startX, cy), Offset(endX, cy), 4.dp.toPx(), StrokeCap.Round)
+            // Маркер B
+            drawLine(c.accent, Offset(endX, cy - tickHalf), Offset(endX, cy + tickHalf), stroke, StrokeCap.Round)
+            drawCircle(c.accent, dotR, Offset(endX, cy - tickHalf))
+            drawCircle(c.onAccent, dotR * 0.45f, Offset(endX, cy - tickHalf))
+        }
+        // Маркер A
+        drawLine(c.accent, Offset(startX, cy - tickHalf), Offset(startX, cy + tickHalf), stroke, StrokeCap.Round)
+        drawCircle(c.accent, dotR, Offset(startX, cy - tickHalf))
+        drawCircle(c.onAccent, dotR * 0.45f, Offset(startX, cy - tickHalf))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun ToolButton(
     icon: ImageVector,
     label: String,
     active: Boolean,
     modifier: Modifier,
     compact: Boolean = false,
+    ultraCompact: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
 ) {
     val c = LocalAura.current
     val shape = RoundedCornerShape(c.controlRadius)
+    val bgBrush = when {
+        c.style == UiStyle.RETRO_ANALOG && active -> Brush.verticalGradient(listOf(Color(0xFF3E3A35), Color(0xFF282522)))
+        c.style == UiStyle.RETRO_ANALOG -> Brush.verticalGradient(listOf(Color(0xFFD5D1C8), Color(0xFFB3AEA4)))
+        c.style == UiStyle.CYBER_OLED && active -> Brush.verticalGradient(listOf(Color(0xFF280D29), Color(0xFF0E0818)))
+        active -> SolidColor(c.accentSoft)
+        else -> SolidColor(c.surface)
+    }
+    val borderBrush = when {
+        c.style == UiStyle.CYBER_OLED && active -> Brush.horizontalGradient(listOf(Color(0xFF22D3EE), Color(0xFFD946EF)))
+        active -> SolidColor(c.accent)
+        c.style == UiStyle.RETRO_ANALOG -> Brush.verticalGradient(listOf(Color(0xFFEAE6DE), Color(0xFF6B675F)))
+        else -> SolidColor(c.border)
+    }
+    val iconTint = when {
+        c.style == UiStyle.RETRO_ANALOG && active -> Color(0xFFFF9352)
+        active -> c.accent
+        else -> c.textDim
+    }
+    val textTint = when {
+        c.style == UiStyle.RETRO_ANALOG && active -> Color(0xFFFFB27A)
+        active -> c.accent
+        else -> c.text
+    }
     Column(
         modifier
             .clip(shape)
-            .background(if (active) c.accentSoft else c.surface)
-            .border(c.borderWidth, if (active) c.accent else c.border, shape)
+            .background(bgBrush)
+            .border(if (active && (c.style == UiStyle.CYBER_OLED || c.style == UiStyle.GLASS)) 1.5.dp else c.borderWidth, borderBrush, shape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(vertical = 8.dp, horizontal = if (compact) 2.dp else 4.dp),
+            .padding(vertical = if (ultraCompact) 7.dp else 8.dp, horizontal = if (ultraCompact) 1.dp else if (compact) 2.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Icon(icon, label, tint = if (active) c.accent else c.textDim, modifier = Modifier.size(if (compact) 18.dp else 19.dp))
+        Icon(icon, label, tint = iconTint, modifier = Modifier.size(if (ultraCompact) 16.dp else if (compact) 18.dp else 19.dp))
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
-            fontSize = if (compact) 10.sp else 11.sp,
-            color = if (active) c.accent else c.text,
+            fontSize = if (ultraCompact) 9.sp else if (compact) 10.sp else 11.sp,
+            color = textTint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlayerDesignSheet(vm: MainViewModel, currentStyle: UiStyle, onDismiss: () -> Unit) {
+    val c = LocalAura.current
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surfaceSolid) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Дизайн плеера", style = MaterialTheme.typography.titleLarge, color = c.text)
+            Text("Выберите один из 4 фирменных стилей оформления кассеты, кнопок и эквалайзера", style = MaterialTheme.typography.bodySmall, color = c.textDim)
+            UiStyle.signatureDesigns.chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { design ->
+                        PlayerDesignCard(
+                            design = design,
+                            selected = currentStyle == design,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                vm.applyPlayerDesign(design)
+                                onDismiss()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PlayerDesignCard(design: UiStyle, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = LocalAura.current
+    val shape = RoundedCornerShape(16.dp)
+    val bgA = when (design) {
+        UiStyle.GLASS -> Color(0xFF141320)
+        UiStyle.RETRO_ANALOG -> Color(0xFFD2CEC5)
+        UiStyle.LIGHT_MINIMAL -> Color(0xFFFCF8F5)
+        else -> Color(0xFF000000)
+    }
+    val bgB = when (design) {
+        UiStyle.GLASS -> Color(0xFF281828)
+        UiStyle.RETRO_ANALOG -> Color(0xFFA7A298)
+        UiStyle.LIGHT_MINIMAL -> Color(0xFFF3EAE5)
+        else -> Color(0xFF080A14)
+    }
+    val cassBg = when (design) {
+        UiStyle.GLASS -> Color(0xFF252438)
+        UiStyle.RETRO_ANALOG -> Color(0xFF1E2024)
+        UiStyle.LIGHT_MINIMAL -> Color(0xFFFFFFFF)
+        else -> Color(0xFF090E1D)
+    }
+    val accentA = when (design) {
+        UiStyle.GLASS -> Color(0xFFEF627F)
+        UiStyle.RETRO_ANALOG -> Color(0xFFE86A42)
+        UiStyle.LIGHT_MINIMAL -> Color(0xFFEA8A7F)
+        else -> Color(0xFF22D3EE)
+    }
+    val accentB = when (design) {
+        UiStyle.GLASS -> Color(0xFFFF9BB0)
+        UiStyle.RETRO_ANALOG -> Color(0xFFFFB24A)
+        UiStyle.LIGHT_MINIMAL -> Color(0xFFF5C0B8)
+        else -> Color(0xFFD946EF)
+    }
+    val titleCol = when (design) {
+        UiStyle.RETRO_ANALOG -> Color(0xFF1A1917)
+        UiStyle.LIGHT_MINIMAL -> Color(0xFF231D1A)
+        else -> Color.White
+    }
+    Column(
+        modifier
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(bgA, bgB)))
+            .border(if (selected) 2.2.dp else 1.dp, if (selected) accentA else c.border, shape)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Мини-превью кассеты и кнопки Play
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(cassBg)
+                .border(1.2.dp, Brush.horizontalGradient(listOf(accentA, accentB)), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(16.dp).clip(CircleShape).background(accentA.copy(alpha = 0.25f)).border(2.dp, accentA, CircleShape))
+                Box(Modifier.size(16.dp).clip(CircleShape).background(accentB.copy(alpha = 0.25f)).border(2.dp, accentB, CircleShape))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(design.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = titleCol, maxLines = 1)
+                Text(
+                    when (design) {
+                        UiStyle.GLASS -> "Матовое стекло"
+                        UiStyle.RETRO_ANALOG -> "Металл + VU"
+                        UiStyle.LIGHT_MINIMAL -> "Светлый стиль"
+                        else -> "Неон + OLED"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = titleCol.copy(alpha = 0.72f),
+                    maxLines = 1,
+                )
+            }
+            Box(
+                Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(accentA, accentB))),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                } else {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                }
+            }
+        }
     }
 }
 

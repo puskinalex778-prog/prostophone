@@ -1,11 +1,54 @@
 package com.aura.player.data
 
 /**
- * Проанализированная база 10-полосных AutoEQ профилей (31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Гц)
+ * База 10-полосных профилей (31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Гц)
  * для популярных наушников и Bluetooth-колонок 2015–2026 годов.
- * Каждый пресет компенсирует реальные акустические слабые стороны конкретной модели.
+ * Пресеты дают стартовую коррекцию. Профили марок смартфонов рассчитаны на динамики последних 10 лет.
  */
 object DeviceEqCatalog {
+
+    val phoneBrands = listOf(
+        phone("samsung", "Samsung", 1f, 0.5f, -0.8f, 0.2f),
+        phone("huawei", "Huawei", 0.5f, 0.6f, -0.4f, 0.7f),
+        phone("oppo", "OPPO", 1.4f, 0.8f, -1.2f, -0.4f),
+        phone("xiaomi", "Xiaomi / Redmi / POCO"),
+        phone("honor", "Honor"),
+        phone("google", "Google Pixel"),
+        phone("motorola", "Motorola"),
+        phone("oneplus", "OnePlus"),
+        phone("realme", "realme"),
+        phone("vivo", "vivo / iQOO"),
+        phone("sony", "Sony"),
+        phone("nothing", "Nothing / CMF"),
+        phone("asus", "ASUS"),
+        phone("tecno", "TECNO"),
+        phone("infinix", "Infinix"),
+        phone("other", "Другая марка / телефон старше 10 лет"),
+    )
+
+    private fun phone(
+        key: String, brand: String,
+        body: Float = 0.7f, warmth: Float = 0.5f, presence: Float = -0.6f, treble: Float = 0f,
+    ) = DeviceEqProfile(
+        id = "phone_brand_$key",
+        name = brand,
+        year = if (key == "other") "Общий" else "≤10 лет",
+        category = DeviceCategory.PHONE,
+        flawFix = if (key == "other") "Мягкая коррекция для встроенного динамика"
+            else "Стартовая коррекция динамика по марке. Для разных моделей результат может отличаться.",
+        gains = listOf(-5f, -3f, -0.5f, body, warmth, 0f, presence * 0.5f, presence, treble, 0f),
+        preampDb = -2f,
+        matchKeys = when (key) {
+            "xiaomi" -> listOf("xiaomi", "redmi", "poco")
+            "nothing" -> listOf("nothing", "cmf")
+            "vivo" -> listOf("vivo", "iqoo")
+            "other" -> emptyList()
+            else -> listOf(key)
+        },
+    )
+
+    fun phoneProfile(manufacturer: String): DeviceEqProfile =
+        phoneBrands.firstOrNull { manufacturer.trim().lowercase() in it.matchKeys } ?: phoneBrands.last()
 
     val all: List<DeviceEqProfile> = listOf(
         // ===================== TWS / ВНУТРИКАНАЛЬНЫЕ (2019–2026) =====================
@@ -376,6 +419,16 @@ object DeviceEqCatalog {
 
         // ===================== УНИВЕРСАЛЬНЫЕ ПРОФИЛИ =====================
         DeviceEqProfile(
+            id = "neutral_output",
+            name = "Ровный профиль",
+            year = "Общий",
+            category = DeviceCategory.UNIVERSAL,
+            flawFix = "Оставляет только настройки основного эквалайзера",
+            gains = List(10) { 0f },
+            preampDb = 0f,
+            matchKeys = emptyList(),
+        ),
+        DeviceEqProfile(
             id = "phone_speaker",
             name = "Динамик смартфона",
             year = "Универсальный",
@@ -407,12 +460,18 @@ object DeviceEqCatalog {
         ),
     )
 
-    fun byId(id: String): DeviceEqProfile? = all.firstOrNull { it.id == id }
+    fun byId(id: String): DeviceEqProfile? = all.firstOrNull { it.id == id } ?: phoneBrands.firstOrNull { it.id == id }
 
     /**
      * Автоматически подбирает профиль по имени подключённого Bluetooth/аудио устройства.
      * Более длинные ключи (например "freebuds 5i") проверяются приоритетнее коротких ("freebuds").
      */
+    private val matchPatterns by lazy {
+        all.flatMap { it.matchKeys }.distinct().associateWith { key ->
+            Regex("(?<![a-z0-9])" + Regex.escape(key) + "(?![a-z0-9])")
+        }
+    }
+
     fun match(deviceName: String?, isSpeaker: Boolean): DeviceEqProfile? {
         if (isSpeaker) return byId("phone_speaker")
         val raw = deviceName?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
@@ -420,7 +479,7 @@ object DeviceEqCatalog {
         var bestLen = 0
         for (p in all) {
             for (k in p.matchKeys) {
-                if (k.length > bestLen && raw.contains(k)) {
+                if (k.length > bestLen && matchPatterns.getValue(k).containsMatchIn(raw)) {
                     best = p
                     bestLen = k.length
                 }

@@ -99,7 +99,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             darkMode = prefs.darkMode,
             amoled = prefs.amoled,
             adaptive = prefs.adaptiveColor,
-            playerStage = prefs.playerStage.coerceIn(0, 2),
+            playerStage = prefs.playerStage.coerceIn(0, 3),
             quality = prefs.quality,
             dockActions = PlayerDockAction.parseList(prefs.playerDockActions),
             shakeSensitivity = prefs.shakeSensitivity.coerceIn(0, 3),
@@ -557,6 +557,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setUiStyle(s: UiStyle) { prefs.uiStyle = s.name; settings.update { it.copy(style = s) } }
+
+    fun applyPlayerDesign(design: UiStyle) {
+        prefs.uiStyle = design.name
+        prefs.activeCustomThemeId = ""
+        prefs.adaptiveColor = false
+        val targetDark = when (design) {
+            UiStyle.GLASS, UiStyle.CYBER_OLED -> 1
+            UiStyle.LIGHT_MINIMAL, UiStyle.RETRO_ANALOG -> 2
+            else -> prefs.darkMode
+        }
+        val targetAmoled = design == UiStyle.CYBER_OLED
+        val targetTheme = when (design) {
+            UiStyle.GLASS -> AuraTheme.STUDIO
+            UiStyle.RETRO_ANALOG -> AuraTheme.RETRO
+            UiStyle.LIGHT_MINIMAL -> AuraTheme.STUDIO
+            UiStyle.CYBER_OLED -> AuraTheme.VIOLET
+            else -> settings.value.theme
+        }
+        prefs.darkMode = targetDark
+        prefs.amoled = targetAmoled
+        prefs.theme = targetTheme.name
+        settings.update {
+            it.copy(
+                style = design,
+                theme = targetTheme,
+                activeCustomThemeId = "",
+                adaptive = false,
+                darkMode = targetDark,
+                amoled = targetAmoled,
+            )
+        }
+    }
     fun setVisualizer(v: VisualizerType) { prefs.visualizer = v.name; settings.update { it.copy(visualizer = v) } }
     fun setLedDeckSparks(v: Boolean) { prefs.ledDeckSparks = v; settings.update { it.copy(ledDeckSparks = v) } }
     fun cycleVisualizer() { setVisualizer(settings.value.visualizer.next()) }
@@ -572,13 +604,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun setPlayerStage(stage: Int) {
-        val s = stage.coerceIn(0, 2)
+        val s = stage.coerceIn(0, 3)
         prefs.playerStage = s
         settings.update { it.copy(playerStage = s) }
     }
 
     fun setDockActions(list: List<PlayerDockAction>) {
-        val valid = list.distinct().take(5)
+        val valid = list.distinct().take(PlayerDockAction.MAX_DOCK_ACTIONS)
         if (valid.size < 2) return
         prefs.playerDockActions = valid.joinToString(",") { it.name }
         settings.update { it.copy(dockActions = valid) }
@@ -696,6 +728,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (RadioCatalog.defaults + customStations.value + savedOnline.value + online.value).distinctBy { it.id }
 
     fun setCountry(c: String) {
+        if (country.value == c) return
+        onlineJob?.cancel()
+        onlineLoading.value = false
         country.value = c
         prefs.lastCountry = c
         online.value = emptyList()
@@ -723,13 +758,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val list = withContext(Dispatchers.IO) {
                     RadioBrowser.search(code?.takeIf { it.length == 2 }, query)
                 }
-                val known = RadioCatalog.defaults.map { it.name.lowercase() }.toSet()
-                online.value = list.filter { it.name.lowercase() !in known }
-                if (list.isEmpty()) onlineError.value = "Ничего не найдено"
+                val known = RadioCatalog.defaults.map { it.country to it.name.lowercase() }.toSet()
+                online.value = list.filter { (it.country to it.name.lowercase()) !in known }
+                if (online.value.isEmpty()) onlineError.value = "Другие станции не найдены"
+                onlineLoading.value = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 onlineError.value = "Онлайн-каталог недоступен. Проверьте интернет."
+                onlineLoading.value = false
             }
-            onlineLoading.value = false
         }
     }
 

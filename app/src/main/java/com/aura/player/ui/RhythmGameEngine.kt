@@ -7,20 +7,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.sin
-import kotlin.random.Random
 
 internal data class RhythmHudSnapshot(
     val score: Int = 0,
@@ -28,803 +28,1028 @@ internal data class RhythmHudSnapshot(
     val maxCombo: Int = 0,
     val accuracy: Int = 100,
     val lastJudge: String = "",
-    val judgeColorArgb: Long = 0xFF38BDF8L,
+    val judgeColor: Color = Color.White,
+    val bpm: Int = 0,
+    val ready: Boolean = false,
 )
 
-// =================================================================================================
-// 1. HORIZON 4-LANE NOTE HIGHWAY (для визуализации «Горизонт» — и визуал, и интерактивная игра!)
-// =================================================================================================
+internal enum class RhythmDifficulty(
+    val title: String,
+    val lanes: Int,
+    val windowMs: Long,
+    val lateGraceMs: Long,
+) {
+    EASY("3 лада", 3, 175L, 110L),
+    NORMAL("4 лада", 4, 145L, 95L),
+    HARD("5 ладов", 5, 120L, 80L);
 
-internal class HighwayNote(
-    var lane: Int,        // 0..3
-    var z: Float,         // 0.0 (горизонт) -> 1.0 (линия удара)
-    var active: Boolean,
-    var hit: Boolean = false,
-)
+    val lateWindowMs: Long get() = windowMs + lateGraceMs
 
-internal class LaneBurst(
-    var lane: Int = 0,
-    var life: Float = 0f, // 1f -> 0f
-    var color: Color = Color.Cyan,
-    var radiusScale: Float = 1f,
-)
+    fun canHit(offsetMs: Long): Boolean = offsetMs in -windowMs..lateWindowMs
+}
 
-internal class HorizonNoteGame {
-    val notes = Array(42) { HighwayNote(0, 0f, false) }
-    val bursts = Array(16) { LaneBurst() }
-    val laneFlash = FloatArray(4)
-    val lanePress = FloatArray(4)
+private const val approachMs = 1_220L
+internal val fretColors = listOf(Color(0xFF7EFFA8), Color(0xFFFF7290), Color(0xFFFFD56E), Color(0xFF78C9FF), Color(0xFFD5A2FF))
+private val missColor = Color(0xFFFF7797)
 
-    var score = 0
-    var combo = 0
-    var maxCombo = 0
-    var hits = 0
-    var totalJudged = 0
-    var lastJudge = ""
-    var judgeTimer = 0f
-    var judgeColor = Color(0xFF38BDF8)
+internal data class RhythmNote(val time: Long, val slot: Int, val color: Color)
+internal data class RhythmBurst(val at: Long, val slot: Int, val color: Color)
 
-    private var globalCd = 0f
-    private val laneCd = FloatArray(4)
-    private var prevMid = 0f
-    private var prevHigh = 0f
-    private var prevVocal = 0f
-    private val rnd = Random(77)
+internal class RhythmGame(val difficulty: RhythmDifficulty) {
+    private val pressedAt = LongArray(difficulty.lanes) { Long.MIN_VALUE }
+    val notes = ArrayList<RhythmNote>(12)
+    val bursts = ArrayList<RhythmBurst>(12)
+    var position = 0L
+        private set
+    private var lastOnset = Long.MIN_VALUE
+    private var sampleStart: Long? = null
+    private var lastGridBeat = Long.MIN_VALUE
+    private var nextBeat: Long? = null
+    private var period = 0.0
+    private val intervals = ArrayDeque<Long>()
+    private var phaseOutliers = 0
+    private var sequence = 0
+    private var lastLane = -1
+    private var sameLaneStreak = 0
+    private var currentTrackSeed = 0
+    private var score = 0
+    private var combo = 0
+    private var bestCombo = 0
+    private var graded = 0
+    private var earned = 0
+    private var judgment = ""
+    private var judgmentColor = Color.White
+    private var judgmentTime = 0L
+
+    fun resetTiming() {
+        notes.clear()
+        bursts.clear()
+        intervals.clear()
+        lastOnset = Long.MIN_VALUE
+        sampleStart = null
+        lastGridBeat = Long.MIN_VALUE
+        nextBeat = null
+        judgment = ""
+        period = 0.0
+        phaseOutliers = 0
+        sequence = 0
+        lastLane = -1
+        sameLaneStreak = 0
+        pressedAt.fill(Long.MIN_VALUE)
+    }
 
     fun resetScore() {
-        score = 0; combo = 0; maxCombo = 0; hits = 0; totalJudged = 0
-        lastJudge = ""; judgeTimer = 0f
-        for (n in notes) n.active = false
-        for (b in bursts) b.life = 0f
+        resetTiming()
+        score = 0
+        combo = 0
+        bestCombo = 0
+        graded = 0
+        earned = 0
     }
 
-    fun snapshot(): RhythmHudSnapshot {
-        val acc = if (totalJudged == 0) 100 else ((hits * 100f) / totalJudged).roundToInt().coerceIn(0, 100)
-        return RhythmHudSnapshot(
-            score = score,
-            combo = combo,
-            maxCombo = maxCombo,
-            accuracy = acc,
-            lastJudge = if (judgeTimer > 0f) lastJudge else "",
-        )
-    }
+    val tempo: Int get() = if (period > 0) (60_000 / period).roundToInt() else 0
 
-    fun update(a: FrequencyAnalyzer, dt: Float, activeMusic: Boolean, interactive: Boolean) {
-        val speed = 0.68f + a.energy * 0.22f
-        globalCd = (globalCd - dt).coerceAtLeast(0f)
-        judgeTimer = (judgeTimer - dt).coerceAtLeast(0f)
-        for (i in 0..3) {
-            laneCd[i] = (laneCd[i] - dt).coerceAtLeast(0f)
-            laneFlash[i] *= exp(-dt * 9.5f)
-            lanePress[i] *= exp(-dt * 12f)
-        }
-        for (b in bursts) {
-            if (b.life > 0f) b.life = (b.life - dt * 2.7f).coerceAtLeast(0f)
-        }
-
-        // Генерация нот строго по музыкальным импульсам на 4 дорожках
-        if (activeMusic && globalCd <= 0f) {
-            val midJump = (a.mid - prevMid).coerceAtLeast(0f)
-            val highJump = (a.high - prevHigh).coerceAtLeast(0f)
-            val vocalJump = (a.vocalLevel - prevVocal).coerceAtLeast(0f)
-            prevMid = prevMid * 0.65f + a.mid * 0.35f
-            prevHigh = prevHigh * 0.65f + a.high * 0.35f
-            prevVocal = prevVocal * 0.65f + a.vocalLevel * 0.35f
-
-            val wantLane = when {
-                (a.bassHit > 0.34f || a.drumKick > 0.56f) && laneCd[0] <= 0f -> 0
-                (a.drumSnare > 0.48f || midJump > 0.085f) && laneCd[1] <= 0f -> 1
-                (a.guitarStrum > 0.44f || vocalJump > 0.09f) && laneCd[2] <= 0f -> 2
-                (highJump > 0.08f || a.high > 0.58f) && laneCd[3] <= 0f -> 3
-                a.energy > 0.36f && laneCd.min() <= 0f -> {
-                    val cands = (0..3).filter { laneCd[it] <= 0f }
-                    if (cands.isNotEmpty() && rnd.nextFloat() < 0.22f) cands[rnd.nextInt(cands.size)] else -1
-                }
-                else -> -1
-            }
-
-            if (wantLane in 0..3) {
-                spawnNote(wantLane)
-                laneCd[wantLane] = if (interactive) 0.34f else 0.26f
-                globalCd = if (interactive) 0.22f else 0.16f
-            }
-        } else {
-            prevMid *= exp(-dt * 4f)
-            prevHigh *= exp(-dt * 4f)
-            prevVocal *= exp(-dt * 4f)
-        }
-
-        // Движение нот по 3D-дорожке к линии удара
-        for (n in notes) {
-            if (!n.active) continue
-            n.z += dt * speed
-            if (!interactive) {
-                // В режиме визуала нота сама красиво вспыхивает на линии удара
-                if (n.z >= 1.0f) {
-                    n.active = false
-                    laneFlash[n.lane] = 1f
-                    spawnBurst(n.lane, highwayLaneColor(n.lane), 0.9f)
-                }
-            } else {
-                // В игровом режиме пропуск ноты ниже 1.15f = МИМО
-                if (n.z > 1.15f) {
-                    n.active = false
-                    combo = 0
-                    totalJudged++
-                    lastJudge = "МИМО"
-                    judgeColor = Color(0xFFFB7185)
-                    judgeTimer = 0.7f
-                }
-            }
-        }
-    }
-
-    fun onTap(x: Float, y: Float, w: Float, h: Float) {
-        val lane = ((x / w.coerceAtLeast(1f)) * 4f).toInt().coerceIn(0, 3)
-        lanePress[lane] = 1f
-
-        // Ищем ближайшую активную ноту на выбранной дорожке рядом с линией удара (z ≈ 1.0)
-        var best: HighwayNote? = null
-        var bestDist = Float.MAX_VALUE
-        for (n in notes) {
-            if (!n.active || n.lane != lane) continue
-            val d = abs(n.z - 1.0f)
-            if (d < bestDist && n.z in 0.72f..1.14f) {
-                bestDist = d
-                best = n
-            }
-        }
-
-        if (best != null) {
-            best.active = false
-            totalJudged++
-            hits++
-            combo++
-            if (combo > maxCombo) maxCombo = combo
-            val mult = 1 + (combo / 10).coerceAtMost(4)
-            laneFlash[lane] = 1f
-            if (bestDist <= 0.095f) {
-                score += 100 * mult
-                lastJudge = "ИДЕАЛЬНО! +${100 * mult}"
-                judgeColor = Color(0xFF38BDF8)
-                spawnBurst(lane, Color(0xFFFDE047), 1.35f)
-            } else {
-                score += 50 * mult
-                lastJudge = "ХОРОШО +${50 * mult}"
-                judgeColor = Color(0xFF34D399)
-                spawnBurst(lane, highwayLaneColor(lane), 1.05f)
-            }
-            judgeTimer = 0.75f
-        } else {
-            // Тап по пустой дорожке
-            laneFlash[lane] = 0.35f
-        }
-    }
-
-    private fun spawnNote(lane: Int) {
-        val slot = notes.firstOrNull { !it.active } ?: return
-        slot.lane = lane
-        slot.z = 0.02f
-        slot.active = true
-        slot.hit = false
-    }
-
-    private fun spawnBurst(lane: Int, col: Color, scale: Float) {
-        val slot = bursts.firstOrNull { it.life <= 0f } ?: bursts[0]
-        slot.lane = lane
-        slot.life = 1f
-        slot.color = col
-        slot.radiusScale = scale
-    }
-}
-
-internal fun highwayLaneColor(lane: Int): Color = when (lane) {
-    0 -> Color(0xFF22D3EE) // Cyan (Бас)
-    1 -> Color(0xFFFBBF24) // Gold (Ударные/Середина)
-    2 -> Color(0xFFF43F5E) // Neon Rose (Вокал/Мелодия)
-    else -> Color(0xFFA855F7) // Electric Violet (Верха/Синт)
-}
-
-// =================================================================================================
-// 2. OSU!-STYLE TAP CIRCLE RHYTHM GAME (интерактивная визуализация-игра «Ритм-круги»)
-// =================================================================================================
-
-internal class RhythmCircleTarget(
-    var active: Boolean = false,
-    var nx: Float = 0.5f,       // 0.16..0.84
-    var ny: Float = 0.5f,       // 0.22..0.82
-    var progress: Float = 0f,   // 0.0 -> 1.0 (идеальный удар!) -> 1.24 (промах)
-    var color: Color = Color.Cyan,
-    var number: Int = 1,
-)
-
-internal class CircleBurst(
-    var active: Boolean = false,
-    var nx: Float = 0.5f,
-    var ny: Float = 0.5f,
-    var life: Float = 0f,
-    var color: Color = Color.Cyan,
-    var missed: Boolean = false,
-)
-
-internal class CircleRhythmGame {
-    val targets = Array(12) { RhythmCircleTarget() }
-    val bursts = Array(18) { CircleBurst() }
-
-    var score = 0
-    var combo = 0
-    var maxCombo = 0
-    var hits = 0
-    var totalJudged = 0
-    var lastJudge = ""
-    var judgeTimer = 0f
-    var judgeColor = Color(0xFF38BDF8)
-
-    private var spawnCd = 0f
-    private var nextNum = 1
-    private var lastNx = 0.5f
-    private var lastNy = 0.52f
-    private val rnd = Random(2026)
-
-    private val palette = arrayOf(
-        Color(0xFF22D3EE),
-        Color(0xFFF43F5E),
-        Color(0xFFFBBF24),
-        Color(0xFFA855F7),
-        Color(0xFF34D399),
+    fun snapshot() = RhythmHudSnapshot(
+        score = score,
+        combo = combo,
+        maxCombo = bestCombo,
+        accuracy = if (graded == 0) 100 else (earned.toFloat() / graded).roundToInt(),
+        lastJudge = if (position < judgmentTime) judgment else "",
+        judgeColor = judgmentColor,
+        bpm = tempo,
+        ready = nextBeat != null,
     )
 
-    fun resetScore() {
-        score = 0; combo = 0; maxCombo = 0; hits = 0; totalJudged = 0
-        lastJudge = ""; judgeTimer = 0f; nextNum = 1
-        for (t in targets) t.active = false
-        for (b in bursts) b.active = false
-    }
+    /**
+     * Выбирает полосу (лад) динамически под реальный спектр и ритм текущей песни,
+     * с уникальной сигнатурой для каждого трека (trackSeed).
+     */
+    private fun pickMusicalLane(
+        trackSeed: Int,
+        bass: Float,
+        mid: Float,
+        high: Float,
+        kick: Float,
+        snare: Float,
+        vocal: Float,
+        synth: Float,
+        dominantPos01: Float,
+    ): Int {
+        val lanes = difficulty.lanes
+        // Уникальный для каждой песни сдвиг и направление спектра
+        val songShift = ((trackSeed ushr 3) and 0x7FFFFFFF) % lanes
+        val invert = (trackSeed and 1) == 1
+        val mixHash = ((trackSeed * 31 + sequence * 17 + (position / 120L).toInt() * 7) and 0x7FFFFFFF)
 
-    fun snapshot(): RhythmHudSnapshot {
-        val acc = if (totalJudged == 0) 100 else ((hits * 100f) / totalJudged).roundToInt().coerceIn(0, 100)
-        return RhythmHudSnapshot(
-            score = score,
-            combo = combo,
-            maxCombo = maxCombo,
-            accuracy = acc,
-            lastJudge = if (judgeTimer > 0f) lastJudge else "",
-        )
-    }
-
-    fun update(a: FrequencyAnalyzer, dt: Float, activeMusic: Boolean, interactive: Boolean) {
-        spawnCd = (spawnCd - dt).coerceAtLeast(0f)
-        judgeTimer = (judgeTimer - dt).coerceAtLeast(0f)
-
-        for (b in bursts) {
-            if (!b.active) continue
-            b.life -= dt * 2.4f
-            if (b.life <= 0f) b.active = false
-        }
-
-        // Спавн кружков строго в ритме музыки (бас, снейр, гитара/синт или вокал)
-        val beatPower = max(max(a.bassHit, a.drumSnare * 0.9f), max(a.guitarStrum * 0.85f, a.vocalLevel * 0.6f))
-        val activeCount = targets.count { it.active }
-        if (activeMusic && spawnCd <= 0f && activeCount < 5 && (beatPower > 0.36f || (activeCount == 0 && a.energy > 0.14f))) {
-            spawnTarget(a)
-            spawnCd = (0.72f - a.energy * 0.30f).coerceIn(0.36f, 0.72f)
-        }
-
-        // Плавное сужение кольца подхода (approach ring)
-        val approachSpeed = 0.76f + a.energy * 0.16f
-        for (t in targets) {
-            if (!t.active) continue
-            t.progress += dt * approachSpeed
-            if (!interactive) {
-                // В режиме авто-визуала кружок идеально взрывается сам в момент progress = 1.0
-                if (t.progress >= 1.0f) {
-                    t.active = false
-                    spawnBurst(t.nx, t.ny, t.color, missed = false)
-                }
-            } else {
-                // В режиме игры — пропуск после 1.24f
-                if (t.progress > 1.24f) {
-                    t.active = false
-                    combo = 0
-                    totalJudged++
-                    lastJudge = "МИМО"
-                    judgeColor = Color(0xFFFB7185)
-                    judgeTimer = 0.75f
-                    spawnBurst(t.nx, t.ny, Color(0xFFFB7185), missed = true)
-                }
+        // Определяем ведущий музыкальный элемент в этот момент песни
+        val rawLane = when {
+            kick > 0.55f && kick >= snare && bass > mid -> {
+                // Бас-бочка -> левые / опорные дорожки (с уникальным сдвигом песни)
+                (0 + (mixHash % 2)) % lanes
+            }
+            snare > 0.52f && snare > kick -> {
+                // Снейр / хлопок -> правые или центрально-правые дорожки
+                (lanes - 1 - (mixHash % 2)).coerceIn(0, lanes - 1)
+            }
+            vocal > 0.45f && vocal >= synth -> {
+                // Вокал -> центральные дорожки с лёгким движением
+                val center = lanes / 2
+                (center + ((mixHash % 3) - 1)).coerceIn(0, lanes - 1)
+            }
+            synth > 0.42f || high > 0.48f -> {
+                // Синтезатор / мелодия -> следит за доминирующей частотой в спектре
+                (dominantPos01 * lanes).toInt().coerceIn(0, lanes - 1)
+            }
+            else -> {
+                // Общий спектральный пик + музыкальный шаг
+                val specLane = (dominantPos01 * lanes).toInt().coerceIn(0, lanes - 1)
+                (specLane + (mixHash % 2)) % lanes
             }
         }
-    }
 
-    fun onTap(x: Float, y: Float, w: Float, h: Float) {
-        val baseR = min(w, h) * 0.105f
-        val hitRadius = baseR * 1.72f // комфортная зона попадания пальцем
+        var mapped = (rawLane + songShift) % lanes
+        if (invert) mapped = (lanes - 1) - mapped
 
-        // Ищем самый ранний (самый близкий к 1.0) активный кружок под пальцем
-        var best: RhythmCircleTarget? = null
-        var bestProg = -1f
-        for (t in targets) {
-            if (!t.active) continue
-            val cx = t.nx * w
-            val cy = t.ny * h
-            if (hypot(x - cx, y - cy) <= hitRadius && t.progress > bestProg) {
-                bestProg = t.progress
-                best = t
-            }
-        }
-        val target = best ?: return
-
-        target.active = false
-        val diff = abs(target.progress - 1.0f)
-        totalJudged++
-        if (diff <= 0.44f) {
-            hits++
-            combo++
-            if (combo > maxCombo) maxCombo = combo
-            val mult = 1 + (combo / 8).coerceAtMost(5)
-            when {
-                diff <= 0.15f -> {
-                    score += 300 * mult
-                    lastJudge = "ИДЕАЛЬНО! +${300 * mult}"
-                    judgeColor = Color(0xFF38BDF8)
-                    spawnBurst(target.nx, target.ny, Color(0xFFFDE047), missed = false)
-                }
-                diff <= 0.29f -> {
-                    score += 100 * mult
-                    lastJudge = "ОТЛИЧНО +${100 * mult}"
-                    judgeColor = Color(0xFF34D399)
-                    spawnBurst(target.nx, target.ny, target.color, missed = false)
-                }
-                else -> {
-                    score += 50 * mult
-                    lastJudge = if (target.progress < 1f) "РАНО +${50 * mult}" else "ПОЗДНО +${50 * mult}"
-                    judgeColor = Color(0xFFFBBF24)
-                    spawnBurst(target.nx, target.ny, Color(0xFFFBBF24), missed = false)
-                }
+        // Не допускаем однообразного спама одной и той же кнопки > 2 раз подряд
+        if (mapped == lastLane) {
+            sameLaneStreak++
+            if (sameLaneStreak >= 2) {
+                val step = if ((mixHash and 1) == 0) 1 else lanes - 1
+                mapped = (mapped + step) % lanes
+                sameLaneStreak = 0
             }
         } else {
+            sameLaneStreak = 0
+        }
+        lastLane = mapped
+        return mapped
+    }
+
+    fun update(
+        time: Long,
+        playing: Boolean,
+        onset: Boolean,
+        tempoHint: Int,
+        interactive: Boolean,
+        trackSeed: Int = 0,
+        bass: Float = 0f,
+        mid: Float = 0f,
+        high: Float = 0f,
+        kick: Float = 0f,
+        snare: Float = 0f,
+        vocal: Float = 0f,
+        synth: Float = 0f,
+        dominantPos01: Float = 0.5f,
+    ) {
+        if (trackSeed != 0 && trackSeed != currentTrackSeed) {
+            currentTrackSeed = trackSeed
+            resetTiming()
+        }
+        if (time < position - 120L || time > position + 420L) {
+            resetTiming()
             combo = 0
-            lastJudge = "СЛИШКОМ РАНО"
-            judgeColor = Color(0xFFFB7185)
-            spawnBurst(target.nx, target.ny, Color(0xFFFB7185), missed = true)
         }
-        judgeTimer = 0.8f
+        position = time
+        if (!playing) return
+
+        if (onset && (lastOnset == Long.MIN_VALUE || position - lastOnset >= 220L)) {
+            observeBeat(position, tempoHint)
+        }
+        val start = sampleStart ?: position.also { sampleStart = it }
+        if (nextBeat == null && tempoHint in 65..195 && position - start >= 700L) {
+            period = 60_000.0 / tempoHint
+            lastGridBeat = lastOnset.takeUnless { it == Long.MIN_VALUE } ?: start
+            val steps = ((position + 650L - lastGridBeat) / period).toLong() + 1
+            nextBeat = lastGridBeat + (period * steps).roundToLong()
+        }
+        if (tempoHint !in 65..195 && lastOnset != Long.MIN_VALUE && period > 0 && position - lastOnset > period * 6.0) {
+            resetTiming()
+            return
+        }
+
+        val energy = (bass * 0.45f + mid * 0.35f + high * 0.20f).coerceIn(0f, 1f)
+        var beat = nextBeat
+        while (beat != null && beat <= position + approachMs) {
+            if (beat > position + 220L) {
+                val lane = pickMusicalLane(trackSeed, bass, mid, high, kick, snare, vocal, synth, dominantPos01)
+                notes += RhythmNote(beat, lane, fretColors[lane])
+
+                // На высокой энергии / в сложных режимах добавляем синкопу в ритм песни
+                val wantsSyncopation = when (difficulty) {
+                    RhythmDifficulty.HARD -> period >= 360.0 && (energy > 0.48f || snare > 0.55f) && sequence % 3 == 2
+                    RhythmDifficulty.NORMAL -> period >= 430.0 && energy > 0.62f && snare > 0.60f && sequence % 4 == 3
+                    RhythmDifficulty.EASY -> false
+                }
+                if (interactive && wantsSyncopation) {
+                    val extra = (lane + 1 + ((trackSeed + sequence) and 1)) % difficulty.lanes
+                    notes += RhythmNote(beat + (period * 0.5).roundToLong(), extra, fretColors[extra])
+                }
+            }
+            sequence++
+            beat += period.roundToLong().coerceAtLeast(275L)
+        }
+        nextBeat = beat
+
+        for (index in notes.lastIndex downTo 0) {
+            val note = notes[index]
+            val expired = if (interactive) position > note.time + difficulty.lateWindowMs else position >= note.time
+            if (!expired) continue
+            notes.removeAt(index)
+            if (interactive) {
+                graded++
+                combo = 0
+                showJudge("Мимо", missColor)
+            }
+            bursts += RhythmBurst(position, note.slot, if (interactive) missColor else note.color)
+        }
+        bursts.removeAll { position - it.at > 420L }
     }
 
-    private fun spawnTarget(a: FrequencyAnalyzer) {
-        val slot = targets.firstOrNull { !it.active } ?: return
-        // Выбираем новую точку по плавному музыкальному маршруту, без наложения на существующие кружки
-        var bestX = 0.5f
-        var bestY = 0.55f
-        for (attempt in 0..8) {
-            val angle = rnd.nextFloat() * 2f * PI.toFloat()
-            val dist = 0.18f + rnd.nextFloat() * 0.22f
-            val candX = (lastNx + cos(angle) * dist).coerceIn(0.17f, 0.83f)
-            val candY = (lastNy + sin(angle) * dist).coerceIn(0.24f, 0.82f)
-            val overlaps = targets.any { it.active && hypot(it.nx - candX, it.ny - candY) < 0.21f }
-            bestX = candX
-            bestY = candY
-            if (!overlaps) break
+    private fun observeBeat(time: Long, hint: Int) {
+        val previous = lastOnset
+        lastOnset = time
+        if (period == 0.0 && hint in 65..195) period = 60_000.0 / hint
+        if (previous != Long.MIN_VALUE) {
+            val interval = time - previous
+            if (interval in 220L..1_500L) {
+                val normalized = when {
+                    interval < 290L -> interval * 2
+                    interval > 850L -> interval / 2
+                    else -> interval
+                }
+                intervals.addLast(normalized)
+                if (intervals.size > 5) intervals.removeFirst()
+                if (period == 0.0 && intervals.size >= 2) {
+                    period = intervals.sorted()[intervals.size / 2].toDouble()
+                }
+            }
         }
-        lastNx = bestX
-        lastNy = bestY
+        if (period == 0.0) return
+        if (nextBeat == null) {
+            lastGridBeat = time
+            nextBeat = time + (period.roundToLong() * 2).coerceAtLeast(720L)
+            return
+        }
 
-        slot.active = true
-        slot.nx = bestX
-        slot.ny = bestY
-        slot.progress = 0f
-        slot.color = palette[(nextNum - 1) % palette.size]
-        slot.number = nextNum
-        nextNum = if (nextNum >= 9) 1 else nextNum + 1
+        val gridSteps = ((time - lastGridBeat) / period).roundToInt()
+        if (gridSteps < 1) return
+        val predicted = lastGridBeat + (period * gridSteps).roundToLong()
+        val error = time - predicted
+        if (abs(error) > period * 0.27) {
+            phaseOutliers++
+            if (phaseOutliers >= 3) {
+                if (hint !in 65..195) {
+                    period = intervals.sorted().getOrNull(intervals.size / 2)?.toDouble() ?: period
+                }
+                lastGridBeat = time
+                nextBeat = time + (period.roundToLong() * 2).coerceAtLeast(720L)
+                notes.removeAll { it.time - time > 230L }
+                phaseOutliers = 0
+            }
+            return
+        }
+        phaseOutliers = 0
+        val phaseCorrection = (error * 0.38).roundToLong()
+        period = (period + error * 0.10 / gridSteps).coerceIn(275.0, 925.0)
+        lastGridBeat = predicted + phaseCorrection
+        nextBeat = nextBeat?.plus(phaseCorrection)
+        for (index in notes.indices) {
+            val note = notes[index]
+            if (note.time - time > 190L) notes[index] = note.copy(time = note.time + phaseCorrection)
+        }
     }
 
-    private fun spawnBurst(nx: Float, ny: Float, col: Color, missed: Boolean) {
-        val slot = bursts.firstOrNull { !it.active } ?: bursts[0]
-        slot.active = true
-        slot.nx = nx
-        slot.ny = ny
-        slot.life = 1f
-        slot.color = col
-        slot.missed = missed
+    /**
+     * Подсветка-подсказка «НАЖМИ СЕЙЧАС!» для нижней кнопки конкретного лада:
+     * 0f = далеко, плавно нарастает до 1f точно в момент пересечения линии попадания.
+     */
+    fun laneTargetGlow(lane: Int): Float {
+        val window = difficulty.windowMs.toFloat()
+        val lateWindow = difficulty.lateWindowMs
+        val leadIn = window * 1.65f
+        var best = 0f
+        for (note in notes) {
+            if (note.slot != lane) continue
+            val delta = note.time - position
+            if (delta in -lateWindow..leadIn.toLong()) {
+                val proximity = if (delta >= 0L) {
+                    1f - (delta / leadIn).coerceIn(0f, 1f)
+                } else {
+                    1f - ((-delta) / lateWindow.toFloat()).coerceIn(0f, 1f)
+                }
+                // Яркий пик именно в окне попадания
+                val boosted = if (abs(delta) <= window * 0.72f) max(proximity, 0.88f) else proximity * 0.75f
+                if (boosted > best) best = boosted
+            }
+        }
+        return best.coerceIn(0f, 1f)
+    }
+
+    /** Нижняя зона арены — полная сенсорная область для каждого лада (и полосок, и кругов). */
+    fun tap(point: Offset, bounds: Size, time: Long) {
+        if (bounds.minDimension < 1f || point.y < bounds.height * 0.62f) return
+        val lane = (point.x / (bounds.width / difficulty.lanes)).toInt().coerceIn(0, difficulty.lanes - 1)
+        position = time
+        val lastPress = pressedAt[lane]
+        if (lastPress != Long.MIN_VALUE && time - lastPress in 0..75L) return
+        pressedAt[lane] = time
+        if (nextBeat == null) return
+        val note = notes.asSequence()
+            .filter { it.slot == lane && difficulty.canHit(time - it.time) }
+            .minByOrNull { abs(time - it.time - difficulty.lateGraceMs / 2) }
+        if (note == null) {
+            val wrongFret = notes.any { difficulty.canHit(time - it.time) }
+            val label = if (wrongFret) "Другой лад" else "Вне ритма"
+            combo = 0
+            graded++
+            showJudge(label, missColor)
+            bursts += RhythmBurst(time, lane, missColor)
+            return
+        }
+        val error = time - note.time
+        notes.remove(note)
+        graded++
+        combo++
+        bestCombo = maxOf(bestCombo, combo)
+        val power = when {
+            error in -60L..(60L + difficulty.lateGraceMs / 2) -> 100
+            error in -110L..(110L + difficulty.lateGraceMs * 3 / 4) -> 75
+            else -> 45
+        }
+        earned += power
+        score += power * (1 + (combo - 1).div(8).coerceAtMost(4))
+        val grade = when (power) {
+            100 -> "Точно!"
+            75 -> "В ритме"
+            else -> if (error < 0) "Чуть раньше" else "Чуть позже"
+        }
+        val offset = if (error > 0) "+${error} мс" else "${error} мс"
+        showJudge("$grade · $offset", note.color)
+        bursts += RhythmBurst(time, note.slot, note.color)
+    }
+
+    fun fretPressure(lane: Int): Float {
+        val last = pressedAt[lane]
+        if (last == Long.MIN_VALUE) return 0f
+        return (1f - (position - last) / 160f).coerceIn(0f, 1f)
+    }
+
+    fun clearTimingAfterSeek() {
+        resetTiming()
+        combo = 0
+    }
+
+    private fun showJudge(label: String, color: Color) {
+        judgment = label
+        judgmentColor = color
+        judgmentTime = position + 570L
     }
 }
 
-// =================================================================================================
-// 9. «Горизонт» V3 — Synthwave закат + 4 перспективные игровые дорожки с летящими нотами!
-// =================================================================================================
+private val sunset = Color(0xFFFFC264)
+private val horizonPink = Color(0xFFFF4F9E)
+private val neonBlue = Color(0xFF4DEBFF)
+private val asphalt = Color(0xFF101223)
+private val laneWhite = Color(0xFFFFF4EC)
 
-internal fun DrawScope.drawHorizonWithNotes(
+// =========================================================================
+// ИГРА «РИТМ» (подсветка нижних кнопок в момент нажатия + круги в полноэкране!)
+// =========================================================================
+internal fun DrawScope.drawRhythmArena(
     a: FrequencyAnalyzer,
-    p: VizPalette,
-    large: Boolean,
-    game: HorizonNoteGame,
+    game: RhythmGame,
     interactive: Boolean,
+    circularPads: Boolean = false,
 ) {
-    val w = size.width
-    val h = size.height
-    val cx = w * 0.5f
-    val horizonY = if (large) h * 0.42f else h * 0.48f
-    val hitY = if (large) h * 0.87f else h * 0.88f
-
-    val sunTop = Color(0xFFFFD166)
-    val sunMid = Color(0xFFFF4D8D)
-    val sunBot = Color(0xFF7B2CBF)
-    val neonCyan = Color(0xFF22D3EE)
-
-    // 1. Ночное ретро-небо + звёзды + полосатое солнце на горизонте
-    if (large) {
-        drawRect(
-            Brush.verticalGradient(
-                listOf(Color(0xFF050612), Color(0xFF160A2E), sunMid.copy(alpha = 0.24f + a.bassPulse * 0.14f)),
-                startY = 0f,
-                endY = horizonY,
-            ),
-            Offset.Zero,
-            Size(w, horizonY),
-        )
-        for (s in 0..22) {
-            val sx = ((s * 89 + 17) % 100) / 100f * w
-            val sy = ((s * 47 + 13) % 100) / 100f * (horizonY * 0.78f)
-            val tw = 0.25f + 0.65f * (0.5f + 0.5f * sin(a.phase * 2.2f + s * 1.4f))
-            drawCircle(Color.White.copy(alpha = tw * (0.5f + a.high * 0.5f)), if (s % 4 == 0) 1.6f else 1.0f, Offset(sx, sy))
-        }
-
-        val sunR = min(w, h) * (0.175f + a.bassPulse * 0.02f)
-        val sunCenter = Offset(cx, horizonY - sunR * 0.30f)
-        drawCircle(
-            Brush.radialGradient(listOf(sunMid.copy(alpha = 0.48f + a.bassPulse * 0.2f), Color.Transparent), sunCenter, sunR * 1.9f),
-            sunR * 1.9f,
-            sunCenter,
-        )
-        drawCircle(
-            Brush.verticalGradient(listOf(sunTop, sunMid, sunBot), sunCenter.y - sunR, horizonY),
-            sunR,
-            sunCenter,
-        )
-        for (cut in 0..4) {
-            val cy = sunCenter.y + sunR * (0.05f + cut * 0.18f)
-            if (cy < horizonY) {
-                drawRect(Color(0xFF0D0820), Offset(cx - sunR - 2f, cy), Size(sunR * 2f + 4f, 1.5f + cut * 1.1f))
-            }
-        }
-    }
-
-    // 2. Спектр-силуэт гор вдоль линии горизонта
-    val pts = if (large) 40 else 28
-    val maxPeak = if (large) h * 0.16f else h * 0.38f
-    val ridge = a.pathMain
-    ridge.reset()
-    for (i in 0 until pts) {
-        val xf = i.toFloat() / (pts - 1)
-        val sym = 1f - abs(xf * 2f - 1f)
-        val v = a.levels[((1f - sym) * (a.bands - 1)).toInt().coerceIn(0, a.bands - 1)]
-        val y = horizonY - v * maxPeak * (0.4f + sym * 0.7f)
-        if (i == 0) { ridge.moveTo(0f, horizonY); ridge.lineTo(0f, y) } else ridge.lineTo(xf * w, y)
-    }
-    ridge.lineTo(w, horizonY); ridge.close()
-    drawPath(ridge, Brush.verticalGradient(listOf(sunMid.copy(alpha = 0.55f), Color(0xFF100722)), horizonY - maxPeak, horizonY))
-    drawPath(ridge, Brush.horizontalGradient(listOf(neonCyan, sunTop, sunMid, neonCyan)), style = Stroke(if (large) 2.0f else 1.4f))
-
-    // 3. 3D-ТРАССА С 4 ИГРОВЫМИ ДОРОЖКАМИ ДЛЯ НОТ (снизу от горизонта до линии удара!)
-    val topHalfW = w * 0.16f
-    val botHalfW = w * 0.47f
-    val roadPath = a.pathFill
-    roadPath.reset()
-    roadPath.moveTo(cx - topHalfW, horizonY)
-    roadPath.lineTo(cx + topHalfW, horizonY)
-    roadPath.lineTo(cx + botHalfW, h)
-    roadPath.lineTo(cx - botHalfW, h)
-    roadPath.close()
+    if (size.minDimension < 1f) return
+    val roadTop = size.height * if (circularPads) 0.24f else 0.34f
+    val hitY = size.height * if (circularPads) 0.74f else 0.78f
+    val count = game.difficulty.lanes
+    val laneWidth = size.width / count
+    val farStride = laneWidth * if (circularPads) 0.44f else 0.48f
+    val pulse = maxOf(a.bassPulse, a.drumKick).coerceIn(0f, 1f)
+    drawRetroHorizon(a, roadTop)
 
     drawRect(
-        Brush.verticalGradient(listOf(Color(0xFF120826), Color(0xFF050712)), horizonY, h),
+        Brush.verticalGradient(listOf(Color(0xFF150A2B), Color(0xFF0A0919)), roadTop, size.height),
+        Offset(0f, roadTop),
+        Size(size.width, size.height - roadTop),
+    )
+
+    fun lineX(edge: Float, depth: Float): Float {
+        val spacing = farStride + (laneWidth - farStride) * depth
+        return center.x + (edge - count * 0.5f) * spacing
+    }
+
+    fun roadY(depth: Float) = roadTop + (hitY - roadTop) * depth
+
+    val bpm = game.tempo
+    val phase = if (bpm > 0) (game.position % (60_000L / bpm)).toFloat() / (60_000L / bpm) else (a.phase * 0.22f) % 1f
+    for (row in 0..8) {
+        val t = (row + phase) / 9f
+        val depth = t * t
+        val y = roadTop + (size.height - roadTop) * depth
+        drawLine(horizonPink.copy(alpha = 0.07f + depth * 0.26f), Offset(0f, y), Offset(size.width, y), 1f + depth)
+    }
+
+    // Дорожные полосы (подсвечиваются мягко, когда по этой полосе летит нота в зону нажатия)
+    for (lane in 0 until count) {
+        val color = fretColors[lane]
+        val cue = if (interactive) game.laneTargetGlow(lane) else 0f
+        val lanePath = Path().apply {
+            moveTo(lineX(lane.toFloat(), 0f), roadTop)
+            lineTo(lineX(lane + 1f, 0f), roadTop)
+            lineTo(lineX(lane + 1f, 1f), hitY)
+            lineTo(lineX(lane.toFloat(), 1f), hitY)
+            close()
+        }
+        drawPath(
+            lanePath,
+            Brush.verticalGradient(
+                listOf(Color(0xFF0B0D1D), lerp(asphalt, color, 0.20f + pulse * 0.08f + cue * 0.24f)),
+                roadTop,
+                hitY,
+            ),
+        )
+        drawLine(
+            color.copy(alpha = 0.62f + cue * 0.35f),
+            Offset(lineX(lane.toFloat(), 0f), roadTop),
+            Offset(lane * laneWidth, hitY),
+            if (lane == 0) 2.4f else 1.5f,
+        )
+    }
+    drawLine(
+        fretColors[count - 1].copy(alpha = 0.85f),
+        Offset(lineX(count.toFloat(), 0f), roadTop),
+        Offset(size.width, hitY),
+        2.4f,
+    )
+
+    for (row in 0..7) {
+        val t = (row + phase) / 8f
+        val depth = t * t
+        val y = roadY(depth)
+        drawLine(laneWhite.copy(alpha = 0.09f + depth * 0.42f), Offset(lineX(0f, depth), y), Offset(lineX(count.toFloat(), depth), y), 1f + 1.5f * depth)
+    }
+
+    // Линия попадания + светящиеся мишени на ней
+    drawLine(neonBlue.copy(alpha = 0.20f + pulse * 0.16f), Offset(0f, hitY), Offset(size.width, hitY), 9f)
+    drawLine(laneWhite.copy(alpha = 0.94f), Offset(0f, hitY), Offset(size.width, hitY), 2.2f)
+    for (lane in 0 until count) {
+        val cue = game.laneTargetGlow(lane)
+        if (cue > 0.12f) {
+            val lx = laneWidth * (lane + 0.5f)
+            val col = fretColors[lane]
+            drawLine(col.copy(alpha = cue * 0.85f), Offset(lx - laneWidth * 0.38f, hitY), Offset(lx + laneWidth * 0.38f, hitY), 6.5f, StrokeCap.Round)
+            drawCircle(lerp(col, Color.White, 0.55f).copy(alpha = cue), 5f + cue * 5f, Offset(lx, hitY))
+        }
+    }
+
+    // Летящие столбики-ноты в такт музыке
+    for (note in game.notes.asReversed()) {
+        val progress = (1f - (note.time - game.position) / approachMs.toFloat()).coerceIn(0f, 1f)
+        val depth = progress * progress
+        val x = lineX(note.slot + 0.5f, depth)
+        val y = roadY(depth)
+        val wide = laneWidth * (0.25f + depth * 0.48f)
+        val tall = (size.height * (0.020f + depth * 0.044f)).coerceAtLeast(3f)
+        val inHitZone = game.difficulty.canHit(game.position - note.time)
+        val tint = if (note.time < game.position) note.color.copy(alpha = 0.84f) else note.color
+        val shape = CornerRadius(tall * 0.36f)
+        val p = Offset(x - wide / 2f, y - tall / 2f)
+        drawRoundRect(tint.copy(alpha = if (inHitZone) 0.55f else 0.30f), p - Offset(4f, 4f), Size(wide + 8f, tall + 8f), shape)
+        drawRoundRect(
+            Brush.verticalGradient(listOf(lerp(tint, Color.White, if (inHitZone) 0.92f else 0.75f), tint, lerp(tint, asphalt, 0.35f)), p.y, p.y + tall),
+            p,
+            Size(wide, tall),
+            shape,
+        )
+        drawRoundRect(Color.White.copy(alpha = 0.72f), Offset(p.x + wide * 0.14f, p.y + tall * 0.16f), Size(wide * 0.72f, tall * 0.24f), CornerRadius(tall * 0.12f))
+    }
+
+    // Нижние кнопки касания: КРУГИ в полноэкранном режиме, ПОЛОСКИ в компактном режиме!
+    // ЯРКО ЗАГОРАЮТСЯ, когда нота входит в зону нажатия (cue)!
+    for (lane in 0 until count) {
+        val color = fretColors[lane]
+        val press = game.fretPressure(lane)
+        val cue = if (interactive) game.laneTargetGlow(lane) else 0f
+        val glow = max(press, cue)
+
+        if (circularPads) {
+            val padCenter = Offset(laneWidth * (lane + 0.5f), hitY + (size.height - hitY) * 0.52f)
+            val radius = minOf(laneWidth * 0.39f, (size.height - hitY) * 0.40f).coerceAtLeast(18f)
+
+            // Внешний ореол «НАЖМИ!»
+            if (glow > 0.08f) {
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(color.copy(alpha = glow * 0.58f), color.copy(alpha = glow * 0.14f), Color.Transparent),
+                        padCenter,
+                        radius * (1.42f + cue * 0.18f),
+                    ),
+                    radius * (1.42f + cue * 0.18f),
+                    padCenter,
+                )
+            }
+            // Внутренняя заливка круглой кнопки
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(
+                        lerp(color, Color.White, glow * 0.55f).copy(alpha = 0.16f + glow * 0.76f),
+                        color.copy(alpha = 0.08f + glow * 0.42f),
+                    ),
+                    padCenter,
+                    radius,
+                ),
+                radius,
+                padCenter,
+            )
+            // Чёткий неоновый обод
+            drawCircle(
+                lerp(color, Color.White, glow * 0.55f).copy(alpha = 0.65f + glow * 0.35f),
+                radius,
+                padCenter,
+                style = Stroke(2.4f + glow * 2.8f),
+            )
+            // Сжимающееся тайминг-кольцо внутри круга, когда пора нажимать
+            if (cue > 0.15f) {
+                val innerRingR = radius * (1.0f - cue * 0.42f)
+                drawCircle(Color.White.copy(alpha = cue * 0.85f), innerRingR, padCenter, style = Stroke(2.0f))
+            }
+            // Центральный маячок
+            drawCircle(
+                lerp(color, Color.White, glow * 0.82f),
+                radius * (0.20f + glow * 0.18f),
+                padCenter,
+            )
+        } else {
+            val pad = Offset(laneWidth * (lane + 0.08f), hitY + size.height * 0.052f)
+            val dim = Size(laneWidth * 0.84f, size.height * 0.125f)
+            val shape = CornerRadius(dim.height * 0.34f)
+            if (glow > 0.08f) {
+                drawRoundRect(
+                    color.copy(alpha = glow * 0.44f),
+                    pad - Offset(4f, 4f),
+                    Size(dim.width + 8f, dim.height + 8f),
+                    CornerRadius(dim.height * 0.42f),
+                )
+            }
+            drawRoundRect(
+                Brush.verticalGradient(
+                    listOf(
+                        lerp(color, Color.White, glow * 0.45f).copy(alpha = 0.18f + glow * 0.72f),
+                        color.copy(alpha = 0.08f + glow * 0.45f),
+                    ),
+                    pad.y,
+                    pad.y + dim.height,
+                ),
+                pad,
+                dim,
+                shape,
+            )
+            drawRoundRect(
+                lerp(color, Color.White, glow * 0.55f).copy(alpha = 0.70f + glow * 0.30f),
+                pad,
+                dim,
+                shape,
+                style = Stroke(2.0f + glow * 2.0f),
+            )
+            // Центральный маячок загорается ярко-белым в момент нажатия!
+            drawCircle(
+                lerp(color, Color.White, glow * 0.85f),
+                dim.height * (0.14f + glow * 0.16f),
+                pad + Offset(dim.width / 2f, dim.height / 2f),
+            )
+        }
+    }
+
+    // Искрящиеся вспышки попаданий
+    for (burst in game.bursts) {
+        val fade = (1f - (game.position - burst.at) / 420f).coerceIn(0f, 1f)
+        val x = laneWidth * (burst.slot + 0.5f)
+        val color = burst.color
+        val ringR = laneWidth * (0.16f + (1f - fade) * 0.40f)
+        drawCircle(color.copy(alpha = fade * 0.32f), ringR, Offset(x, hitY))
+        drawCircle(lerp(color, Color.White, 0.55f).copy(alpha = fade * 0.88f), ringR, Offset(x, hitY), style = Stroke(2.4f * fade))
+        drawLine(lerp(color, Color.White, 0.45f).copy(alpha = fade), Offset(x - laneWidth * 0.42f, hitY), Offset(x + laneWidth * 0.42f, hitY), 4.5f, StrokeCap.Round)
+    }
+}
+
+// =========================================================================
+// РИТМ-ДОРОГА · 80-е (MIRROR) — Ночное синтвейв-шоссе с едущими машинами!
+// =========================================================================
+internal fun DrawScope.drawRetroHighwayCars(a: FrequencyAnalyzer) {
+    if (size.minDimension < 1f) return
+    val w = size.width
+    val h = size.height
+    val horizonY = h * 0.45f
+    val pulse = maxOf(a.bassPulse, a.drumKick).coerceIn(0f, 1f)
+    val kick = a.drumKick.coerceIn(0f, 1f)
+    val t = a.phase * 0.45f
+
+    drawRetroHorizon(a, horizonY)
+
+    // Пустошь и неоновая сетка 80-х по бокам дороги
+    drawRect(
+        Brush.verticalGradient(listOf(Color(0xFF1A0A33), Color(0xFF0A081A)), horizonY, h),
         Offset(0f, horizonY),
         Size(w, h - horizonY),
     )
+
+    val roadTopHalfW = w * 0.055f
+    val roadBotHalfW = w * 0.47f
+    fun roadHalfW(depth: Float) = roadTopHalfW + (roadBotHalfW - roadTopHalfW) * depth
+    fun roadY(depth: Float) = horizonY + (h - horizonY) * depth
+    fun laneCenterX(laneOffset: Float, depth: Float) = center.x + laneOffset * roadHalfW(depth)
+
+    // Бегущая сетка пустоши
+    val gridPhase = (t * 1.6f) % 1f
+    for (row in 0..9) {
+        val frac = (row + gridPhase) / 10f
+        val d = frac * frac
+        val y = roadY(d)
+        drawLine(horizonPink.copy(alpha = 0.08f + d * 0.32f), Offset(0f, y), Offset(w, y), 1f + d * 1.1f)
+    }
+    for (side in intArrayOf(-1, 1)) {
+        for (ray in 1..4) {
+            val topX = center.x + side * (roadTopHalfW + ray * w * 0.08f)
+            val botX = center.x + side * (roadBotHalfW + ray * w * 0.24f)
+            drawLine(horizonPink.copy(alpha = 0.18f), Offset(topX, horizonY), Offset(botX, h), 1.1f)
+        }
+    }
+
+    // Силуэты пальм 80-х, проносящихся вдоль обочин шоссе
+    for (pIdx in 0..4) {
+        val raw = (t * 0.72f + pIdx * 0.20f) % 1f
+        val d = raw * raw
+        if (d < 0.03f) continue
+        val py = roadY(d)
+        val scale = (0.18f + d * 1.25f) * (size.minDimension / 270f)
+        for (side in intArrayOf(-1, 1)) {
+            val px = center.x + side * (roadHalfW(d) + 26f * scale + (pIdx % 2) * 14f * scale)
+            drawPalmSilhouette(px, py, scale, flip = side > 0)
+        }
+    }
+
+    // Полотно 3-полосного ночного шоссе с влажным отражением заката
+    val roadPath = Path().apply {
+        moveTo(center.x - roadTopHalfW, horizonY)
+        lineTo(center.x + roadTopHalfW, horizonY)
+        lineTo(center.x + roadBotHalfW, h)
+        lineTo(center.x - roadBotHalfW, h)
+        close()
+    }
     drawPath(
         roadPath,
-        Brush.verticalGradient(listOf(Color(0xFF1B1038), Color(0xFF0A0D1E)), horizonY, h),
+        Brush.verticalGradient(listOf(Color(0xFF17122B), Color(0xFF0E1021), Color(0xFF090B17)), horizonY, h),
+    )
+    // Закатный отблеск на асфальте
+    val sheenPath = Path().apply {
+        moveTo(center.x - roadTopHalfW * 0.55f, horizonY)
+        lineTo(center.x + roadTopHalfW * 0.55f, horizonY)
+        lineTo(center.x + roadBotHalfW * 0.28f, h)
+        lineTo(center.x - roadBotHalfW * 0.28f, h)
+        close()
+    }
+    drawPath(
+        sheenPath,
+        Brush.verticalGradient(
+            listOf(horizonPink.copy(alpha = 0.26f + pulse * 0.14f), sunset.copy(alpha = 0.08f), Color.Transparent),
+            horizonY,
+            h * 0.92f,
+        ),
     )
 
-    // Подсветка нажатых/активных дорожек
-    for (lane in 0..3) {
-        val glow = max(game.laneFlash[lane], game.lanePress[lane])
-        if (glow > 0.03f) {
-            val f0 = (lane - 2) / 2f
-            val f1 = (lane - 1) / 2f
-            val lanePath = Path().apply {
-                moveTo(cx + f0 * topHalfW, horizonY)
-                lineTo(cx + f1 * topHalfW, horizonY)
-                lineTo(cx + f1 * botHalfW, h)
-                lineTo(cx + f0 * botHalfW, h)
-                close()
-            }
-            drawPath(
-                lanePath,
-                Brush.verticalGradient(
-                    listOf(Color.Transparent, highwayLaneColor(lane).copy(alpha = glow * 0.34f)),
-                    horizonY,
-                    h,
-                ),
+    // Неоновые боковые отбойники дороги
+    for (side in intArrayOf(-1, 1)) {
+        val sx0 = center.x + side * roadTopHalfW
+        val sx1 = center.x + side * roadBotHalfW
+        drawLine(neonBlue.copy(alpha = 0.35f + pulse * 0.25f), Offset(sx0, horizonY), Offset(sx1, h), 6f)
+        drawLine(lerp(neonBlue, Color.White, 0.55f), Offset(sx0, horizonY), Offset(sx1, h), 2.0f)
+    }
+
+    // Пунктирные разделители 3 полос
+    val dashPhase = (t * 2.2f) % 1f
+    for (div in floatArrayOf(-0.33f, 0.33f)) {
+        for (seg in 0..7) {
+            val f0 = (seg + dashPhase) / 8f
+            val f1 = ((seg + dashPhase + 0.45f) / 8f).coerceAtMost(1f)
+            val d0 = f0 * f0
+            val d1 = f1 * f1
+            val x0 = laneCenterX(div, d0)
+            val y0 = roadY(d0)
+            val x1 = laneCenterX(div, d1)
+            val y1 = roadY(d1)
+            drawLine(
+                sunset.copy(alpha = (0.18f + d1 * 0.65f).coerceIn(0f, 0.9f)),
+                Offset(x0, y0),
+                Offset(x1, y1),
+                1.0f + d1 * 2.6f,
+                StrokeCap.Round,
             )
         }
     }
 
-    // Бегущие поперечные линии ритм-сетки трассы
-    val scroll = (a.phase * 0.82f) % 1f
-    for (r in 0..7) {
-        val t = ((r + scroll) / 8f).pow(1.75f)
-        val gy = horizonY + t * (h - horizonY)
-        val hw = topHalfW + (botHalfW - topHalfW) * t
-        drawLine(
-            neonCyan.copy(alpha = 0.12f + t * 0.24f),
-            Offset(cx - hw, gy),
-            Offset(cx + hw, gy),
-            strokeWidth = 1f + t * 1.1f,
-        )
+    // ---- ПОПУТНЫЕ И ВСТРЕЧНЫЕ МАШИНЫ НА ВСЕХ 3 ПОЛОСАХ (сортировка от дальних к ближним) ----
+    val sortedTraffic = a.trafficCars.sortedBy { it.progress }
+    for (car in sortedTraffic) {
+        val raw = car.progress
+        val d = raw * raw
+        if (d < 0.032f || d > 0.96f) continue
+        val laneOffset = car.lane * 0.66f
+        val cx = laneCenterX(laneOffset, d)
+        val cy = roadY(d)
+        val carW = (18f + d * 94f) * (size.minDimension / 270f)
+        if (car.oncoming) {
+            drawOncomingCar(cx, cy, carW, pulse)
+        } else {
+            drawPassingTailCar(cx, cy, carW, pulse, car.variant)
+        }
     }
 
-    // 5 разделительных неоновых линий 4-х дорожек
-    for (edge in 0..4) {
-        val f = (edge - 2) / 2f // -1, -0.5, 0, 0.5, 1
-        val isBorder = edge == 0 || edge == 4
-        drawLine(
-            if (isBorder) sunMid.copy(alpha = 0.85f) else neonCyan.copy(alpha = 0.42f),
-            Offset(cx + f * topHalfW, horizonY),
-            Offset(cx + f * botHalfW, h),
-            strokeWidth = if (isBorder) (if (large) 2.6f else 1.4f) else (if (large) 1.4f else 0.9f),
-        )
-    }
+    // ---- ГЛАВНЫЙ СПОРТКАР 80-Х (уворачивается от машин с креном, дрифт-следами и поворотником!) ----
+    val heroDepth = 0.78f
+    val heroX = laneCenterX(a.heroLanePos * 0.64f, heroDepth)
+    val heroY = h * 0.81f + sin(a.phase * 5.2f) * 1.2f - kick * 2.8f
+    val heroScale = (size.minDimension / 270f).coerceIn(0.65f, 2.6f)
+    val steerVel = a.heroLaneVel
+    val steerTilt = (steerVel * 3.8f).coerceIn(-11f, 11f)
 
-    // Неоновая линия горизонта
-    drawLine(
-        Brush.horizontalGradient(listOf(Color.Transparent, neonCyan, Color.White, sunMid, Color.Transparent)),
-        Offset(0f, horizonY),
-        Offset(w, horizonY),
-        strokeWidth = if (large) 2.2f else 1.2f,
-    )
-
-    // 4. ЛИНИЯ УДАРА (4 светящихся кружка-пэда внизу трассы)
-    val hitT = ((hitY - horizonY) / (h - horizonY).coerceAtLeast(1f)).coerceIn(0f, 1f)
-    val hitHalfW = topHalfW + (botHalfW - topHalfW) * hitT
-    drawLine(
-        Color.White.copy(alpha = if (interactive) 0.55f else 0.25f),
-        Offset(cx - hitHalfW, hitY),
-        Offset(cx + hitHalfW, hitY),
-        strokeWidth = if (interactive) 2.4f else 1.4f,
-    )
-    for (lane in 0..3) {
-        val centerFrac = (lane - 1.5f) / 2f // -0.75, -0.25, +0.25, +0.75
-        val px = cx + centerFrac * hitHalfW
-        val padRx = (hitHalfW * 0.21f)
-        val padRy = if (large) padRx * 0.48f else padRx * 0.35f
-        val col = highwayLaneColor(lane)
-        val fl = max(game.laneFlash[lane], game.lanePress[lane])
-
-        // Подсветка пэда
-        drawOval(
-            col.copy(alpha = (if (interactive) 0.20f else 0.10f) + fl * 0.55f),
-            Offset(px - padRx, hitY - padRy),
-            Size(padRx * 2f, padRy * 2f),
-        )
-        drawOval(
-            lerp(col, Color.White, fl * 0.7f).copy(alpha = 0.75f + fl * 0.25f),
-            Offset(px - padRx, hitY - padRy),
-            Size(padRx * 2f, padRy * 2f),
-            style = Stroke(if (large) 2.2f + fl * 1.6f else 1.2f),
-        )
-    }
-
-    // 5. ЛЕТЯЩИЕ МУЗЫКАЛЬНЫЕ НОТЫ ПО 4 ДОРОЖКАМ!
-    for (n in game.notes) {
-        if (!n.active) continue
-        val zClamped = n.z.coerceIn(0f, 1.15f)
-        val persp = zClamped.pow(1.65f)
-        val ny = horizonY + persp * (hitY - horizonY)
-        val curHalfW = topHalfW + (botHalfW - topHalfW) * ((ny - horizonY) / (h - horizonY).coerceAtLeast(1f))
-        val centerFrac = (n.lane - 1.5f) / 2f
-        val nx = cx + centerFrac * curHalfW
-        val noteRx = (curHalfW * 0.195f).coerceAtLeast(2.2f)
-        val noteRy = (noteRx * (if (large) 0.44f else 0.34f)).coerceAtLeast(1.5f)
-        val col = highwayLaneColor(n.lane)
-        val alpha = (zClamped * 3.2f).coerceIn(0f, 1f)
-
-        // Ореол летящей ноты
-        if (large) {
-            drawCircle(
-                Brush.radialGradient(listOf(col.copy(alpha = 0.45f * alpha), Color.Transparent), Offset(nx, ny), noteRx * 1.7f),
-                noteRx * 1.7f,
-                Offset(nx, ny),
+    // Неоновые следы дрифта из-под задних колёс при резком перестроении!
+    if (abs(steerVel) > 0.30f) {
+        val driftAlpha = ((abs(steerVel) - 0.25f) * 0.42f).coerceIn(0f, 0.75f)
+        val trailCol = if (steerVel < 0f) neonBlue else horizonPink
+        for (side in intArrayOf(-1, 1)) {
+            val tx = heroX + side * 40f * heroScale
+            val ty = heroY + 13f * heroScale
+            val backX = tx - steerVel * 28f * heroScale
+            val backY = h + 8f
+            drawLine(
+                Brush.verticalGradient(listOf(trailCol.copy(alpha = driftAlpha), Color.Transparent), ty, backY),
+                Offset(tx, ty),
+                Offset(backX, backY),
+                5.5f * heroScale,
+                StrokeCap.Round,
             )
         }
-        // Трёхмерная капсула-нота (как в Guitar Hero / Beatstar)
-        drawOval(
-            Brush.verticalGradient(listOf(lerp(col, Color.White, 0.55f), col, lerp(col, Color.Black, 0.35f)), ny - noteRy, ny + noteRy),
-            Offset(nx - noteRx, ny - noteRy),
-            Size(noteRx * 2f, noteRy * 2f),
-        )
-        drawOval(
-            Color.White.copy(alpha = 0.9f * alpha),
-            Offset(nx - noteRx * 0.55f, ny - noteRy * 0.45f),
-            Size(noteRx * 1.1f, noteRy * 0.72f),
-        )
     }
 
-    // 6. Взрывы/кольца при попадании в ритм на линии удара
-    for (b in game.bursts) {
-        if (b.life <= 0f) continue
-        val centerFrac = (b.lane - 1.5f) / 2f
-        val px = cx + centerFrac * hitHalfW
-        val expand = 1f - b.life
-        val r = (hitHalfW * 0.16f + expand * hitHalfW * 0.28f) * b.radiusScale
-        drawCircle(
-            b.color.copy(alpha = b.life * 0.75f),
-            r,
-            Offset(px, hitY),
-            style = Stroke(width = (3.5f * b.life).coerceAtLeast(1f)),
-        )
-        drawCircle(
-            Brush.radialGradient(listOf(Color.White.copy(alpha = b.life * 0.6f), b.color.copy(alpha = b.life * 0.3f), Color.Transparent), Offset(px, hitY), r),
-            r,
-            Offset(px, hitY),
-        )
+    translate(heroX, heroY) {
+        rotate(steerTilt, Offset(0f, 4f * heroScale)) {
+            drawHeroSynthCar(heroScale, pulse, kick, a.phase, steerVel)
+        }
     }
 }
 
-// =================================================================================================
-// 11. «Ритм-круги» — Интерактивная osu!-подобная ритм-игра (успей попасть пальцем в кружок!)
-// =================================================================================================
-
-internal fun DrawScope.drawCircleRhythmGame(
-    a: FrequencyAnalyzer,
-    p: VizPalette,
-    large: Boolean,
-    game: CircleRhythmGame,
-    interactive: Boolean,
-) {
-    val w = size.width
-    val h = size.height
-
-    if (!large) {
-        // Компактная мини-полоска для «Ритм-круги»: пульсирующие ритм-кольца по ширине
-        val count = 7
-        val step = w / (count + 1)
-        for (i in 0 until count) {
-            val lv = a.levels[(i * a.bands / count).coerceIn(0, a.bands - 1)]
-            val cx = step * (i + 1)
-            val cy = h * 0.5f
-            val r = (h * 0.18f + lv * h * 0.24f).coerceAtMost(h * 0.44f)
-            val col = highwayLaneColor(i % 4)
-            drawCircle(col.copy(alpha = 0.28f + lv * 0.5f), r, Offset(cx, cy))
-            drawCircle(lerp(col, Color.White, 0.5f), r * (1.2f + (1f - lv) * 0.5f), Offset(cx, cy), style = Stroke(1.3f))
+private fun DrawScope.drawPalmSilhouette(x: Float, y: Float, s: Float, flip: Boolean) {
+    val dir = if (flip) 1f else -1f
+    val trunkTop = Offset(x + dir * 7f * s, y - 38f * s)
+    val trunk = Path().apply {
+        moveTo(x - 2.2f * s, y)
+        quadraticTo(x + dir * 2f * s, y - 20f * s, trunkTop.x, trunkTop.y)
+        lineTo(trunkTop.x + 2.5f * s, trunkTop.y)
+        quadraticTo(x + dir * 4.5f * s, y - 20f * s, x + 2.2f * s, y)
+        close()
+    }
+    drawPath(trunk, Color(0xFF140A26))
+    for (frond in -2..2) {
+        val ang = frond * 0.45f
+        val fx = trunkTop.x + cos(ang - 0.5f) * 20f * s * (if (frond >= 0) 1f else -1f)
+        val fy = trunkTop.y + 6f * s + abs(frond) * 4f * s
+        val leaf = Path().apply {
+            moveTo(trunkTop.x, trunkTop.y)
+            quadraticTo((trunkTop.x + fx) * 0.5f, trunkTop.y - 7f * s, fx, fy)
         }
-        return
+        drawPath(leaf, Color(0xFF140A26), style = Stroke(2.4f * s, cap = StrokeCap.Round))
+    }
+}
+
+private fun DrawScope.drawOncomingCar(cx: Float, cy: Float, w: Float, pulse: Float) {
+    val h = w * 0.42f
+    // Световые конусы фар на асфальте
+    for (side in floatArrayOf(-0.34f, 0.34f)) {
+        val lx = cx + side * w
+        val ly = cy - h * 0.36f
+        val beam = Path().apply {
+            moveTo(lx - w * 0.08f, ly)
+            lineTo(lx + w * 0.08f, ly)
+            lineTo(lx + w * 0.28f, cy + h * 1.45f)
+            lineTo(lx - w * 0.28f, cy + h * 1.45f)
+            close()
+        }
+        drawPath(beam, Brush.verticalGradient(listOf(neonBlue.copy(alpha = 0.24f + pulse * 0.14f), Color.Transparent), ly, cy + h * 1.45f))
+    }
+    // Тень и низкий силуэт встречного купе
+    drawOval(Color.Black.copy(alpha = 0.55f), Offset(cx - w * 0.54f, cy - h * 0.12f), Size(w * 1.08f, h * 0.32f))
+    val body = Path().apply {
+        moveTo(cx - w * 0.50f, cy)
+        lineTo(cx - w * 0.46f, cy - h * 0.58f)
+        lineTo(cx - w * 0.30f, cy - h)
+        lineTo(cx + w * 0.30f, cy - h)
+        lineTo(cx + w * 0.46f, cy - h * 0.58f)
+        lineTo(cx + w * 0.50f, cy)
+        close()
+    }
+    drawPath(body, Color(0xFF161C34))
+    drawPath(body, neonBlue.copy(alpha = 0.55f), style = Stroke(1.2f))
+    // Лобовое стекло
+    val glass = Path().apply {
+        moveTo(cx - w * 0.34f, cy - h * 0.58f)
+        lineTo(cx - w * 0.24f, cy - h * 0.90f)
+        lineTo(cx + w * 0.24f, cy - h * 0.90f)
+        lineTo(cx + w * 0.34f, cy - h * 0.58f)
+        close()
+    }
+    drawPath(glass, Color(0xFF2B2252))
+    // Яркие двойные фары
+    for (side in floatArrayOf(-0.34f, 0.34f)) {
+        val lx = cx + side * w
+        val ly = cy - h * 0.36f
+        drawCircle(neonBlue.copy(alpha = 0.45f), w * 0.13f, Offset(lx, ly))
+        drawRoundRect(Color.White, Offset(lx - w * 0.08f, ly - h * 0.10f), Size(w * 0.16f, h * 0.20f), CornerRadius(2f))
+    }
+}
+
+private fun DrawScope.drawPassingTailCar(cx: Float, cy: Float, w: Float, pulse: Float, variant: Int = 0) {
+    val h = w * 0.44f
+    val trimCol = when (variant % 3) {
+        0 -> horizonPink
+        1 -> neonBlue
+        else -> sunset
+    }
+    val bodyCol = when (variant % 3) {
+        0 -> Color(0xFF1D1633)
+        1 -> Color(0xFF142238)
+        else -> Color(0xFF28192A)
+    }
+    // Красный отблеск на асфальте
+    drawOval(horizonPink.copy(alpha = 0.22f + pulse * 0.16f), Offset(cx - w * 0.52f, cy - h * 0.10f), Size(w * 1.04f, h * 0.42f))
+    val body = Path().apply {
+        moveTo(cx - w * 0.50f, cy)
+        lineTo(cx - w * 0.47f, cy - h * 0.62f)
+        lineTo(cx - w * 0.30f, cy - h)
+        lineTo(cx + w * 0.30f, cy - h)
+        lineTo(cx + w * 0.47f, cy - h * 0.62f)
+        lineTo(cx + w * 0.50f, cy)
+        close()
+    }
+    drawPath(body, bodyCol)
+    drawPath(body, trimCol.copy(alpha = 0.72f), style = Stroke(1.3f))
+    // Неоновая задняя полоса стоп-сигналов
+    drawRoundRect(Color(0xFFFF2E63).copy(alpha = 0.45f), Offset(cx - w * 0.44f, cy - h * 0.50f), Size(w * 0.88f, h * 0.24f), CornerRadius(3f))
+    drawRoundRect(Color(0xFFFF6B8B), Offset(cx - w * 0.40f, cy - h * 0.44f), Size(w * 0.80f, h * 0.12f), CornerRadius(2f))
+}
+
+private fun DrawScope.drawHeroSynthCar(s: Float, pulse: Float, kick: Float, phase: Float, steerVel: Float = 0f) {
+    // Неоновая подсветка днища (underglow) и тень на мокром асфальте
+    drawOval(
+        Brush.radialGradient(
+            listOf(horizonPink.copy(alpha = 0.38f + pulse * 0.26f), neonBlue.copy(alpha = 0.14f), Color.Transparent),
+            Offset(0f, 16f * s),
+            76f * s,
+        ),
+        Offset(-76f * s, 0f),
+        Size(152f * s, 32f * s),
+    )
+    drawOval(Color.Black.copy(alpha = 0.72f), Offset(-56f * s, 7f * s), Size(112f * s, 16f * s))
+
+    // Широкие задние спортивные колёса
+    for (side in intArrayOf(-1, 1)) {
+        val wx = side * 40f * s
+        drawRoundRect(Color(0xFF0A0D16), Offset(wx - 11f * s, -4f * s), Size(22f * s, 21f * s), CornerRadius(4f * s))
+        drawRoundRect(Color(0xFF28324B), Offset(wx - 9f * s, -2f * s), Size(18f * s, 16f * s), CornerRadius(3f * s), style = Stroke(1.1f * s))
     }
 
-    // 1. Глубокий космический фон-арена с мягкой басовой сеткой
-    drawRect(
-        Brush.radialGradient(
-            listOf(Color(0xFF131B36), Color(0xFF070A16), Color(0xFF04060D)),
-            Offset(w * 0.5f, h * 0.5f),
-            max(w, h) * 0.78f,
+    // Нижний диффузор и двойной выхлоп с неоновым нитро-пламенем на басах!
+    drawRoundRect(Color(0xFF0E1220), Offset(-42f * s, 4f * s), Size(84f * s, 10f * s), CornerRadius(2.5f * s))
+    for (side in intArrayOf(-1, 1)) {
+        val ex = side * 24f * s
+        val ey = 10f * s
+        drawCircle(Color(0xFF475569), 3.6f * s, Offset(ex, ey))
+        drawCircle(Color(0xFF050811), 2.3f * s, Offset(ex, ey))
+        if (pulse > 0.22f || kick > 0.15f) {
+            val flameR = (4.5f + pulse * 6.5f + kick * 5f + sin(phase * 18f) * 1.2f) * s
+            drawCircle(
+                Brush.radialGradient(listOf(Color.White, neonBlue, Color(0xFF8B5CF6).copy(alpha = 0.5f), Color.Transparent), Offset(ex, ey), flameR),
+                flameR,
+                Offset(ex, ey),
+            )
+        }
+    }
+
+    // Широкий клиновидный кузов спорткара 80-х
+    val body = Path().apply {
+        moveTo(-55f * s, 7f * s)
+        lineTo(-52f * s, -15f * s)
+        lineTo(-37f * s, -21f * s)
+        lineTo(-27f * s, -38f * s)
+        lineTo(27f * s, -38f * s)
+        lineTo(37f * s, -21f * s)
+        lineTo(52f * s, -15f * s)
+        lineTo(55f * s, 7f * s)
+        close()
+    }
+    drawPath(
+        body,
+        Brush.verticalGradient(
+            listOf(Color(0xFF3E4870), Color(0xFF1F2640), Color(0xFF12162A)),
+            -38f * s,
+            7f * s,
         ),
     )
-    // Центральное дыхание ритма
-    val pulseR = min(w, h) * (0.28f + a.bassPulse * 0.14f)
-    drawCircle(
-        Brush.radialGradient(listOf(p.mid.copy(alpha = 0.14f + a.bassPulse * 0.14f), Color.Transparent), Offset(w * 0.5f, h * 0.5f), pulseR),
-        pulseR,
-        Offset(w * 0.5f, h * 0.5f),
-    )
+    // Неоновый закатный отблеск по крыше и крыльям
+    drawLine(sunset.copy(alpha = 0.78f), Offset(-25f * s, -37.5f * s), Offset(25f * s, -37.5f * s), 2.0f * s, StrokeCap.Round)
+    drawPath(body, neonBlue.copy(alpha = 0.55f + pulse * 0.30f), style = Stroke(1.5f * s, join = StrokeJoin.Round))
 
-    // Тонкий кольцевой спектр по периметру арены (не мешает видеть кружки!)
-    val ringR = min(w, h) * 0.44f
-    val spk = 40
-    for (i in 0 until spk) {
-        val ang = (i.toFloat() / spk) * 2f * PI.toFloat() + a.phase * 0.15f
-        val lv = a.levels[(i * a.bands / spk).coerceIn(0, a.bands - 1)]
-        val r0 = ringR
-        val r1 = ringR + 3f + lv * min(w, h) * 0.055f
-        drawLine(
-            p.freq(i.toFloat() / spk).copy(alpha = 0.22f + lv * 0.35f),
-            Offset(w * 0.5f + cos(ang) * r0, h * 0.5f + sin(ang) * r0),
-            Offset(w * 0.5f + cos(ang) * r1, h * 0.5f + sin(ang) * r1),
-            strokeWidth = 2.0f,
-            cap = StrokeCap.Round,
-        )
+    // Заднее стекло с культовыми жалюзи 80-х (DeLorean / Countach louvers)
+    val glass = Path().apply {
+        moveTo(-24f * s, -35f * s)
+        lineTo(24f * s, -35f * s)
+        lineTo(33f * s, -20f * s)
+        lineTo(-33f * s, -20f * s)
+        close()
+    }
+    drawPath(glass, Brush.verticalGradient(listOf(Color(0xFF3B1A54), Color(0xFF15122B)), -35f * s, -20f * s))
+    for (slat in 1..4) {
+        val frac = slat / 5f
+        val sy = -35f * s + frac * 15f * s
+        val half = (24f + frac * 9f) * s
+        drawLine(Color(0xFF0A0C18), Offset(-half, sy), Offset(half, sy), 1.6f * s)
     }
 
-    // 2. Направляющие линии между последовательными активными кружками (как в osu!)
-    val ordered = game.targets.filter { it.active }.sortedByDescending { it.progress }
-    for (i in 0 until ordered.size - 1) {
-        val t1 = ordered[i]
-        val t2 = ordered[i + 1]
-        drawLine(
-            Color.White.copy(alpha = 0.14f),
-            Offset(t1.nx * w, t1.ny * h),
-            Offset(t2.nx * w, t2.ny * h),
-            strokeWidth = 1.6f,
-        )
-    }
+    // Задний спортивный спойлер
+    drawLine(Color(0xFF101524), Offset(-36f * s, -20f * s), Offset(-38f * s, -27f * s), 3.0f * s)
+    drawLine(Color(0xFF101524), Offset(36f * s, -20f * s), Offset(38f * s, -27f * s), 3.0f * s)
+    drawRoundRect(Color(0xFF283252), Offset(-48f * s, -29.5f * s), Size(96f * s, 4.2f * s), CornerRadius(2f * s))
+    drawLine(horizonPink.copy(alpha = 0.85f), Offset(-47f * s, -29f * s), Offset(47f * s, -29f * s), 1.3f * s)
 
-    // 3. Эффекты взрывов и попаданий
-    val baseR = min(w, h) * 0.105f
-    for (b in game.bursts) {
-        if (!b.active) continue
-        val center = Offset(b.nx * w, b.ny * h)
-        val expProg = 1f - b.life
-        if (b.missed) {
-            val cr = baseR * 0.48f
-            drawLine(b.color.copy(alpha = b.life * 0.9f), Offset(center.x - cr, center.y - cr), Offset(center.x + cr, center.y + cr), strokeWidth = 3.5f, cap = StrokeCap.Round)
-            drawLine(b.color.copy(alpha = b.life * 0.9f), Offset(center.x + cr, center.y - cr), Offset(center.x - cr, center.y + cr), strokeWidth = 3.5f, cap = StrokeCap.Round)
-        } else {
-            val br = baseR * (1.0f + expProg * 1.45f)
-            drawCircle(b.color.copy(alpha = b.life * 0.85f), br, center, style = Stroke(width = (5f * b.life).coerceAtLeast(1.2f)))
-            drawCircle(
-                Brush.radialGradient(listOf(Color.White.copy(alpha = b.life * 0.7f), b.color.copy(alpha = b.life * 0.25f), Color.Transparent), center, br),
-                br,
-                center,
-            )
-            // 8 разлетающихся искорок
-            for (k in 0..7) {
-                val ang = k * (PI.toFloat() / 4f) + expProg * 0.5f
-                val dist = baseR * (0.8f + expProg * 1.7f)
-                drawCircle(Color.White.copy(alpha = b.life), 3.0f * b.life, Offset(center.x + cos(ang) * dist, center.y + sin(ang) * dist))
-            }
+    // Световая решётка задних фонарей во всю ширину + яркие стоп-сигналы
+    drawRoundRect(Color(0xFF110A1A), Offset(-48f * s, -13f * s), Size(96f * s, 11f * s), CornerRadius(2.5f * s))
+    val glowAlpha = (0.45f + pulse * 0.35f + kick * 0.25f).coerceIn(0f, 1f)
+    for (side in intArrayOf(-1, 1)) {
+        val lx = if (side < 0) -45f * s else 17f * s
+        val lw = 28f * s
+        drawRoundRect(Color(0xFFFF265C).copy(alpha = glowAlpha * 0.55f), Offset(lx - 3f * s, -14.5f * s), Size(lw + 6f * s, 14f * s), CornerRadius(4f * s))
+        drawRoundRect(
+            Brush.horizontalGradient(listOf(Color(0xFFFF3366), Color(0xFFFFB088), Color(0xFFFF3366)), lx, lx + lw),
+            Offset(lx, -11.2f * s),
+            Size(lw, 7.2f * s),
+            CornerRadius(2f * s),
+        )
+        // Мигающий янтарный поворотник в сторону перестроения
+        val turningThisSide = (side < 0 && steerVel < -0.35f) || (side > 0 && steerVel > 0.35f)
+        if (turningThisSide && sin(phase * 14f) > -0.1f) {
+            val bx = if (side < 0) -46f * s else 38f * s
+            drawCircle(Color(0xFFFFC857).copy(alpha = 0.55f), 8.5f * s, Offset(bx + 4f * s, -7.5f * s))
+            drawRoundRect(Color(0xFFFFE57F), Offset(bx, -11f * s), Size(8f * s, 7f * s), CornerRadius(2f * s))
         }
     }
+    // Центральная неоновая табличка номера
+    drawRoundRect(Color(0xFF0A1424), Offset(-11f * s, -11f * s), Size(22f * s, 7.5f * s), CornerRadius(1.5f * s))
+    drawRoundRect(neonBlue.copy(alpha = 0.85f), Offset(-11f * s, -11f * s), Size(22f * s, 7.5f * s), CornerRadius(1.5f * s), style = Stroke(1.1f * s))
+}
 
-    // 4. Активные ритм-кружки с сужающимся кольцом подхода (Approach Circle)
-    // Рисуем сначала самые новые, сверху — самые срочные (чтобы ближайший удар был сверху!)
-    for (t in ordered.reversed()) {
-        val center = Offset(t.nx * w, t.ny * h)
-        val prog = t.progress.coerceIn(0f, 1.24f)
-        val fadeIn = (prog * 4.5f).coerceIn(0f, 1f)
-        val sweetSpot = abs(prog - 1.0f) < 0.16f
-
-        // Ореол кружка
-        drawCircle(
-            Brush.radialGradient(
-                listOf(t.color.copy(alpha = (0.35f + if (sweetSpot) 0.35f else 0f) * fadeIn), Color.Transparent),
-                center,
-                baseR * 1.75f,
-            ),
-            baseR * 1.75f,
-            center,
-        )
-
-        // Внешнее сужающееся кольцо подхода (2.55R -> 1.0R)
-        val approachR = baseR * (2.55f - prog.coerceAtMost(1.08f) * 1.55f).coerceAtLeast(baseR * 0.90f)
-        val approachCol = if (sweetSpot) Color(0xFFFDE047) else lerp(t.color, Color.White, 0.35f)
-        drawCircle(
-            approachCol.copy(alpha = (0.45f + prog.coerceAtMost(1f) * 0.55f) * fadeIn),
-            approachR,
-            center,
-            style = Stroke(width = if (sweetSpot) 4.4f else 2.8f),
-        )
-
-        // Тело самого кружка (цель для тапа)
-        drawCircle(
-            Brush.radialGradient(
-                listOf(lerp(t.color, Color.White, if (sweetSpot) 0.55f else 0.25f), t.color.copy(alpha = 0.85f), lerp(t.color, Color.Black, 0.45f)),
-                center,
-                baseR,
-            ),
-            baseR,
-            center,
-        )
-        // Белый чёткий ободок кружка
-        drawCircle(
-            Color.White.copy(alpha = (if (sweetSpot) 1f else 0.88f) * fadeIn),
-            baseR,
-            center,
-            style = Stroke(width = if (sweetSpot) 4.0f else 2.8f),
-        )
-        // Внутренняя пульсирующая точка-прицел в центре кружка
-        drawCircle(
-            Color.White.copy(alpha = 0.92f * fadeIn),
-            baseR * (if (sweetSpot) 0.34f else 0.22f),
-            center,
-        )
+private fun DrawScope.drawRetroHorizon(a: FrequencyAnalyzer, y: Float) {
+    val w = size.width
+    val pulse = a.bassPulse.coerceIn(0f, 1f)
+    drawRect(Brush.verticalGradient(listOf(Color(0xFF0A0620), Color(0xFF2F0F42), Color(0xFF5A164E), Color(0xFF170D2C)), 0f, y))
+    for (star in 0..33) {
+        val sx = ((star * 197 + star * star * 31 + 17) % 283) / 283f * w
+        val sy = ((star * 109 + star * star * 43 + 11) % 141) / 141f * y * 0.84f
+        val tw = 0.25f + 0.55f * (0.5f + 0.5f * sin(a.phase * 1.8f + star))
+        drawCircle(laneWhite.copy(alpha = tw), if (star % 6 == 0) 1.8f else 1.0f, Offset(sx, sy))
     }
+    val r = minOf(w * 0.20f, y * 0.72f)
+    val sun = Offset(center.x, y - r * 0.34f)
+    val glow = r * (1.75f + 0.24f * pulse)
+    drawCircle(
+        Brush.radialGradient(listOf(horizonPink.copy(alpha = 0.48f + pulse * 0.20f), Color(0xFFFF8A4C).copy(alpha = 0.16f), Color.Transparent), sun, glow),
+        glow,
+        sun,
+    )
+    clipRect(bottom = y) {
+        drawCircle(Brush.verticalGradient(listOf(Color(0xFFFFE57F), sunset, horizonPink), sun.y - r, sun.y + r), r, sun)
+        for (line in 0..5) {
+            val stripeY = sun.y - r * 0.08f + line * r * 0.14f
+            val z = (stripeY - sun.y) / r
+            val width = r * kotlin.math.sqrt((1f - z * z).coerceAtLeast(0f))
+            drawRect(Color(0xFF33103D), Offset(sun.x - width, stripeY), Size(width * 2f, 1.2f + line * r * 0.022f))
+        }
+    }
+    // Слоистые неоновые горы по краям
+    for (side in intArrayOf(-1, 1)) {
+        val mountains = Path().apply {
+            moveTo(center.x + side * w * 0.12f, y)
+            lineTo(center.x + side * w * 0.24f, y * 0.72f)
+            lineTo(center.x + side * w * 0.31f, y * 0.84f)
+            lineTo(center.x + side * w * 0.41f, y * 0.52f)
+            lineTo(center.x + side * w * 0.48f, y * 0.74f)
+            lineTo(center.x + side * w * 0.52f, y)
+            close()
+        }
+        drawPath(mountains, Brush.verticalGradient(listOf(Color(0xFF2B1345), Color(0xFF150B29)), y * 0.5f, y))
+        drawPath(mountains, horizonPink.copy(alpha = 0.62f + pulse * 0.32f), style = Stroke(1.6f))
+    }
+    drawLine(horizonPink.copy(alpha = 0.65f + pulse * 0.25f), Offset(0f, y), Offset(w, y), 6f)
+    drawLine(Color(0xFFFFE5A3), Offset(0f, y), Offset(w, y), 1.6f)
 }

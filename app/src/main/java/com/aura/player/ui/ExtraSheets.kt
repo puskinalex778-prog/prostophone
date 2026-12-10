@@ -41,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Air
@@ -55,20 +56,26 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forest
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Pets
@@ -76,17 +83,22 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.AlertDialog
@@ -119,7 +131,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aura.player.data.AudioQualityMode
 import com.aura.player.data.FreesoundCatalog
 import com.aura.player.data.FreesoundItem
 import com.aura.player.data.LyricsStore
@@ -133,18 +144,41 @@ import kotlin.math.roundToInt
 fun dockActionIcon(action: PlayerDockAction, outputMode: OutputMode = OutputMode.AUTO): ImageVector = when (action) {
     PlayerDockAction.VOICE -> Icons.Rounded.RecordVoiceOver
     PlayerDockAction.EQ -> Icons.Rounded.Equalizer
-    PlayerDockAction.TIMER -> Icons.Rounded.Bedtime
+    PlayerDockAction.SPEED -> Icons.Rounded.Speed
+    PlayerDockAction.BASS_BOOST -> Icons.Rounded.GraphicEq
+    PlayerDockAction.STEM_MODE -> Icons.Rounded.Tune
+    PlayerDockAction.NIGHT_MODE -> Icons.Rounded.DarkMode
+    PlayerDockAction.MONO -> Icons.Rounded.Hearing
+    PlayerDockAction.NORMALIZE -> Icons.Rounded.SurroundSound
+    PlayerDockAction.CROSSFADE -> Icons.Rounded.SwapHoriz
+    PlayerDockAction.AUDIO_QUALITY -> Icons.Rounded.HighQuality
     PlayerDockAction.OUTPUT -> if (outputMode == OutputMode.SPEAKER) Icons.Rounded.Speaker else Icons.Rounded.Headphones
-    PlayerDockAction.RADIO -> Icons.Rounded.Radio
+
+    PlayerDockAction.AB_LOOP -> Icons.Rounded.Repeat
+    PlayerDockAction.TIMER -> Icons.Rounded.Bedtime
+    PlayerDockAction.SHUFFLE -> Icons.Rounded.Shuffle
+    PlayerDockAction.REPEAT -> Icons.Rounded.Repeat
+    PlayerDockAction.AMBIENCE -> Icons.Rounded.NightsStay
+    PlayerDockAction.AMBIENCE_TOGGLE -> Icons.Rounded.Waves
+    PlayerDockAction.CAR_MODE -> Icons.Rounded.DirectionsCar
+
+    PlayerDockAction.VISUALIZER -> Icons.Rounded.AutoAwesome
+    PlayerDockAction.STAGE -> Icons.Rounded.ViewCarousel
+    PlayerDockAction.NEXT_VIZ -> Icons.Rounded.NavigateNext
+    PlayerDockAction.FULLSCREEN_VIZ -> Icons.Rounded.Fullscreen
+    PlayerDockAction.RHYTHM -> Icons.Rounded.SportsEsports
+    PlayerDockAction.BPM_KEY -> Icons.Rounded.MusicNote
+
+    PlayerDockAction.FAVORITE -> Icons.Rounded.Favorite
+    PlayerDockAction.ADD_PLAYLIST -> Icons.AutoMirrored.Rounded.PlaylistAdd
     PlayerDockAction.PLAYLISTS -> Icons.AutoMirrored.Rounded.QueueMusic
     PlayerDockAction.QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic
     PlayerDockAction.LYRICS -> Icons.Rounded.Lyrics
-    PlayerDockAction.SPEED -> Icons.Rounded.Speed
-    PlayerDockAction.VISUALIZER -> Icons.Rounded.AutoAwesome
     PlayerDockAction.BOOKMARK -> Icons.Rounded.BookmarkAdd
     PlayerDockAction.NOTE -> Icons.Rounded.Description
-    PlayerDockAction.AMBIENCE -> Icons.Rounded.NightsStay
-    PlayerDockAction.CAR_MODE -> Icons.Rounded.DirectionsCar
+    PlayerDockAction.SHARE -> Icons.Rounded.Share
+    PlayerDockAction.RADIO -> Icons.Rounded.Radio
+    PlayerDockAction.STATS -> Icons.Rounded.BarChart
     PlayerDockAction.INFO -> Icons.Rounded.Info
 }
 
@@ -156,7 +190,9 @@ fun DockCustomizerSheet(vm: MainViewModel, onDismiss: () -> Unit) {
     val c = LocalAura.current
     val settings by vm.settings.collectAsState()
     val active = settings.dockActions
+    val maxSlots = PlayerDockAction.MAX_DOCK_ACTIONS
     val inactive = PlayerDockAction.entries.filter { it !in active }
+    val groupedInactive = remember(inactive) { inactive.groupBy { it.category } }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surfaceSolid) {
         Column(
@@ -170,7 +206,7 @@ fun DockCustomizerSheet(vm: MainViewModel, onDismiss: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Нижняя панель плеера", style = MaterialTheme.typography.titleLarge, color = c.text)
-                    Text("Выберите от 2 до 5 кнопок и их порядок", style = MaterialTheme.typography.bodySmall, color = c.textDim)
+                    Text("Выберите от 2 до $maxSlots кнопок (${PlayerDockAction.entries.size} вариантов)", style = MaterialTheme.typography.bodySmall, color = c.textDim)
                 }
                 TextButton(onClick = { vm.setDockActions(PlayerDockAction.defaultDock) }) {
                     Text("Сброс", color = c.accent)
@@ -179,7 +215,7 @@ fun DockCustomizerSheet(vm: MainViewModel, onDismiss: () -> Unit) {
 
             // Живое превью нижней панели
             FlatCard(Modifier.fillMaxWidth(), color = c.surface2, padding = PaddingValues(10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (active.size >= 5) 5.dp else 6.dp)) {
                     active.forEach { act ->
                         Column(
                             Modifier
@@ -187,23 +223,26 @@ fun DockCustomizerSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                                 .clip(RoundedCornerShape(c.controlRadius))
                                 .background(c.surfaceSolid)
                                 .border(c.borderWidth, c.border, RoundedCornerShape(c.controlRadius))
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                                .padding(vertical = 8.dp, horizontal = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Icon(dockActionIcon(act), null, tint = c.accent, modifier = Modifier.size(18.dp))
-                            Text(act.title, fontSize = 11.sp, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(dockActionIcon(act), null, tint = c.accent, modifier = Modifier.size(if (active.size >= 6) 16.dp else 18.dp))
+                            Text(act.title, fontSize = if (active.size >= 6) 9.sp else 11.sp, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
 
-            SectionHeader("Активные кнопки (${active.size}/5)")
+            SectionHeader("Активные кнопки (${active.size}/$maxSlots)")
             active.forEachIndexed { idx, act ->
                 FlatCard(Modifier.fillMaxWidth(), color = c.accentSoft, padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(dockActionIcon(act), null, tint = c.accent, modifier = Modifier.size(20.dp))
-                        Text(act.title, style = MaterialTheme.typography.titleSmall, color = c.text, modifier = Modifier.weight(1f).padding(start = 12.dp))
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(act.title, style = MaterialTheme.typography.titleSmall, color = c.text)
+                            Text(act.category, style = MaterialTheme.typography.labelSmall, color = c.textDim)
+                        }
                         IconButton(
                             onClick = {
                                 if (idx > 0) {
@@ -242,25 +281,34 @@ fun DockCustomizerSheet(vm: MainViewModel, onDismiss: () -> Unit) {
             }
 
             if (inactive.isNotEmpty()) {
-                SectionHeader("Доступные кнопки — нажмите, чтобы добавить")
-                inactive.chunked(3).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { act ->
-                            FlatCard(
-                                Modifier.weight(1f),
-                                onClick = {
-                                    if (active.size < 5) vm.setDockActions(active + act)
-                                    else vm.toast.value = "Максимум 5 кнопок на нижней панели"
-                                },
-                                padding = PaddingValues(vertical = 10.dp, horizontal = 6.dp),
-                            ) {
-                                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(dockActionIcon(act), null, tint = c.accent, modifier = Modifier.size(19.dp))
-                                    Text(act.title, style = MaterialTheme.typography.labelMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                SectionHeader("Доступные кнопки (${inactive.size}) — нажмите, чтобы добавить")
+                groupedInactive.forEach { (category, actions) ->
+                    Text(
+                        category,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = c.accent,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    actions.chunked(3).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { act ->
+                                FlatCard(
+                                    Modifier.weight(1f),
+                                    onClick = {
+                                        if (active.size < maxSlots) vm.setDockActions(active + act)
+                                        else vm.toast.value = "Максимум $maxSlots кнопок на нижней панели"
+                                    },
+                                    padding = PaddingValues(vertical = 10.dp, horizontal = 6.dp),
+                                ) {
+                                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Icon(dockActionIcon(act), null, tint = c.accent, modifier = Modifier.size(19.dp))
+                                        Text(act.title, style = MaterialTheme.typography.labelMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -525,8 +573,11 @@ fun VisualizerPickerSheet(vm: MainViewModel, onDismiss: () -> Unit) {
     val now by AudioEngine.now.collectAsState()
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surfaceSolid) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 26.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Визуализация частот", style = MaterialTheme.typography.titleLarge, color = c.text)
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Визуализация", style = MaterialTheme.typography.titleLarge, color = c.text)
             FlatCard(Modifier.fillMaxWidth(), padding = PaddingValues(6.dp)) {
                 AudioVisualizer(
                     type = settings.visualizer,
@@ -544,7 +595,7 @@ fun VisualizerPickerSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                     onSelect = { vm.setLedDeckSparks(it == 1) },
                 )
             }
-            VisualizerType.entries.chunked(3).forEach { row ->
+            VisualizerType.selectable.chunked(3).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { vt ->
                         val sel = settings.visualizer == vt
@@ -570,7 +621,8 @@ fun VisualizerPickerSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                                         VisualizerType.LED_VU -> Icons.Rounded.Tune
                                         VisualizerType.PARTICLES -> Icons.Rounded.NightsStay
                                         VisualizerType.MIRROR -> Icons.Rounded.Air
-                                        VisualizerType.BAND -> Icons.Rounded.MusicNote
+                                        VisualizerType.BAND, VisualizerType.BAND_ARCADE -> Icons.Rounded.MusicNote
+                                        VisualizerType.RUNNER -> Icons.Rounded.NightsStay
                                         VisualizerType.RHYTHM -> Icons.Rounded.SportsEsports
                                     },
                                     null,
@@ -843,7 +895,7 @@ private fun querySizeBytes(context: Context, uri: Uri): Long = try {
     0L
 }
 
-private fun shareAudio(context: Context, track: Track) {
+internal fun shareAudio(context: Context, track: Track) {
     runCatching {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "audio/*"
@@ -1072,7 +1124,6 @@ fun AmbienceMixerSheet(
     onDismiss: () -> Unit,
 ) {
     val c = LocalAura.current
-    val s by AudioEngine.sound.collectAsState()
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surfaceSolid) {
         Column(
@@ -1087,10 +1138,6 @@ fun AmbienceMixerSheet(
                 Icon(Icons.Rounded.NightsStay, null, tint = c.accent, modifier = Modifier.size(24.dp))
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text("Атмосферный микшер", style = MaterialTheme.typography.titleLarge, color = c.text)
-                    Text("16 живых записей Freesound CC0 · 10 DSP · свой MP3", style = MaterialTheme.typography.bodySmall, color = c.textDim)
-                }
-                if (s.anyAmbience) {
-                    TextButton(onClick = { AudioEngine.clearAmbience() }) { Text("Выкл. всё", color = c.danger) }
                 }
             }
             AmbienceMixerContent(onPickCustomMp3 = onPickCustomMp3)
@@ -1104,17 +1151,16 @@ fun AmbienceMixerContent(onPickCustomMp3: () -> Unit = {}) {
     val s by AudioEngine.sound.collectAsState()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (s.quality == AudioQualityMode.DIRECT_PURE && s.anyProceduralAmbience) {
-            FlatCard(
-                Modifier.fillMaxWidth(),
-                color = c.accentSoft,
-                onClick = { AudioEngine.setAudioQuality(AudioQualityMode.STUDIO_FLOAT) },
-                padding = PaddingValues(12.dp),
-            ) {
-                Text(
-                    "В режиме Direct встроенные DSP-звуки в обходе. Нажмите сюда, чтобы переключить на 32-bit DSP.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.text,
+        FlatCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.NightsStay, null, tint = if (s.ambienceEnabled) c.accent else c.textDim)
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    Text("Атмосфера", style = MaterialTheme.typography.titleSmall, color = c.text)
+                    Text(if (s.ambienceEnabled) "Включена" else "Выключена", style = MaterialTheme.typography.bodySmall, color = c.textDim)
+                }
+                androidx.compose.material3.Switch(
+                    checked = s.ambienceEnabled,
+                    onCheckedChange = AudioEngine::setAmbienceEnabled,
                 )
             }
         }
@@ -1123,8 +1169,8 @@ fun AmbienceMixerContent(onPickCustomMp3: () -> Unit = {}) {
         FlatCard(Modifier.fillMaxWidth(), color = c.surface, padding = PaddingValues(14.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val bal = s.ambMixBalance
-                val musicPct = (if (bal <= 0.5f) 100 else (100 - ((bal - 0.5f) * 164f).roundToInt())).coerceIn(18, 100)
-                val ambPct = ((bal * 145f).roundToInt()).coerceIn(0, 135)
+                val musicPct = (if (!s.anyAmbience || bal <= 0.5f) 100 else (100 - ((bal - 0.5f) * 164f).roundToInt())).coerceIn(18, 100)
+                val ambPct = if (s.ambienceEnabled) ((bal * 145f).roundToInt()).coerceIn(0, 135) else 0
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Tune, null, tint = c.accent, modifier = Modifier.size(18.dp))
                     Text(
@@ -1172,9 +1218,9 @@ fun AmbienceMixerContent(onPickCustomMp3: () -> Unit = {}) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Public, null, tint = c.accent, modifier = Modifier.size(20.dp))
                     Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                        Text("Живые звуки Freesound.org (CC0)", style = MaterialTheme.typography.titleSmall, color = c.text)
+                        Text("Библиотека звуков", style = MaterialTheme.typography.titleSmall, color = c.text)
                         Text(
-                            "12 реальных стерео-записей встроены офлайн + 4 длинных онлайн-трека",
+                            "Стереопетли для фона и записи Freesound",
                             style = MaterialTheme.typography.bodySmall,
                             color = c.textDim,
                         )
@@ -1192,7 +1238,7 @@ fun AmbienceMixerContent(onPickCustomMp3: () -> Unit = {}) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Играть живой фон даже на паузе", style = MaterialTheme.typography.labelLarge, color = c.text)
+                        Text("Играть фон даже на паузе", style = MaterialTheme.typography.labelLarge, color = c.text)
                         Text(
                             "Удобно для сна, отдыха или прослушки звуков без музыки",
                             style = MaterialTheme.typography.bodySmall,
@@ -1218,7 +1264,7 @@ fun AmbienceMixerContent(onPickCustomMp3: () -> Unit = {}) {
                     ) {
                         Icon(Icons.Rounded.AllInclusive, null, tint = c.accent, modifier = Modifier.size(18.dp))
                         Text(
-                            "Сейчас играет: ${s.customAmbName}",
+                            "Выбран звук · ${s.customAmbName}",
                             style = MaterialTheme.typography.labelLarge,
                             color = c.accent,
                             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -1230,7 +1276,7 @@ fun AmbienceMixerContent(onPickCustomMp3: () -> Unit = {}) {
                         }
                     }
                     LabeledSlider(
-                        title = "Громкость живой записи / своего MP3",
+                        title = "Громкость выбранного звука",
                         value = "${(s.customAmbVol * 100).roundToInt()}%",
                         v = s.customAmbVol,
                         range = 0f..1f,
@@ -1238,7 +1284,7 @@ fun AmbienceMixerContent(onPickCustomMp3: () -> Unit = {}) {
                     ) { AudioEngine.setCustomAmbVol(it) }
                 }
 
-                Text("ВСТРОЕННЫЕ ОФЛАЙН (РАБОТАЮТ БЕЗ ИНТЕРНЕТА)", style = MaterialTheme.typography.labelSmall, color = c.textDim)
+                Text("ОФЛАЙН-ЗВУКИ", style = MaterialTheme.typography.labelSmall, color = c.textDim)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     FreesoundCatalog.offline.chunked(2).forEach { pair ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1397,7 +1443,7 @@ fun AmbienceMixerContent(onPickCustomMp3: () -> Unit = {}) {
             }, icon = Icons.Rounded.Bedtime)
         }
 
-        // ---- 10 процедурных DSP-каналов ----
+        // Громкость каждого слоя.
         FlatCard(Modifier.fillMaxWidth(), padding = PaddingValues(14.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AmbienceChannelRow(Icons.Rounded.WaterDrop, "Дождь за окном", s.ambRain) { AudioEngine.setAmbRain(it) }

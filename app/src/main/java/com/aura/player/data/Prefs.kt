@@ -21,10 +21,10 @@ class Prefs(context: Context) {
     }
 
     // ---- оформление ----
-    var theme: String get() = str("theme", "COBALT"); set(v) = put("theme", v)
+    var theme: String get() = str("theme", "STUDIO"); set(v) = put("theme", v)
     var activeCustomThemeId: String get() = str("customThemeId", ""); set(v) = put("customThemeId", v)
     var uiStyle: String get() = str("uiStyle", "FLAT"); set(v) = put("uiStyle", v)
-    var visualizer: String get() = str("visualizer", "BARS"); set(v) = put("visualizer", v)
+    var visualizer: String get() = str("visualizer", "BAND"); set(v) = put("visualizer", v)
     var ledDeckSparks: Boolean get() = sp.getBoolean("ledDeckSparks", false); set(v) = put("ledDeckSparks", v)
     var darkMode: Int get() = sp.getInt("dark", 0); set(v) = put("dark", v)
     // По умолчанию выключено, чтобы выбранная пользователем цветовая схема всегда применялась мгновенно!
@@ -85,8 +85,12 @@ class Prefs(context: Context) {
     var vizSyncOffsetMs: Int get() = sp.getInt("vizSyncOffsetMs", 0); set(v) = put("vizSyncOffsetMs", v)
     var deviceEqEnabled: Boolean get() = sp.getBoolean("deviceEqEnabled", true); set(v) = put("deviceEqEnabled", v)
     var deviceEqAuto: Boolean get() = sp.getBoolean("deviceEqAuto", true); set(v) = put("deviceEqAuto", v)
+    var phoneEqBrandId: String get() = str("phoneEqBrandId", ""); set(v) = put("phoneEqBrandId", v)
+    fun deviceProfileFor(output: String): String = str("deviceEqProfile.$output", "")
+    fun saveDeviceProfile(output: String, id: String) = put("deviceEqProfile.$output", id)
     var deviceEqManualId: String get() = str("deviceEqManualId", ""); set(v) = put("deviceEqManualId", v)
     var nightMode: Boolean get() = sp.getBoolean("nightMode", false); set(v) = put("nightMode", v)
+    var ambienceEnabled: Boolean get() = sp.getBoolean("ambienceEnabled", true); set(v) = put("ambienceEnabled", v)
     var ambMixBalance: Float get() = sp.getFloat("ambMixBalance", 0.45f); set(v) = put("ambMixBalance", v)
     var ambRain: Float get() = sp.getFloat("ambRain", 0f); set(v) = put("ambRain", v)
     var ambStorm: Float get() = sp.getFloat("ambStorm", 0f); set(v) = put("ambStorm", v)

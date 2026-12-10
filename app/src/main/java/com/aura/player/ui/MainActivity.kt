@@ -35,6 +35,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +96,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -101,6 +104,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -471,87 +476,100 @@ private fun AppRoot(
         Box(Modifier.fillMaxSize()) {
             StyleBackdrop()
 
-            val bottomSpace = if (now.hasMedia) 208 else 112
-            Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                AnimatedContent(tab, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "tab") { t ->
-                    when (t) {
-                        Tab.LIBRARY -> LibraryScreen(
-                            vm = vm,
-                            tab = libTab,
-                            onTabChange = { libTab = it },
-                            onMenu = openMenu,
-                            onAddFiles = onAddFiles,
-                            onAddFolder = onAddFolder,
-                            onOpenDevicePicker = onRequestDevicePicker,
-                            bottomPadding = bottomSpace,
-                            onDeletePhysical = onDeletePhysical,
-                            onOpenPlayer = { full = true },
-                        )
-                        Tab.RADIO -> RadioScreen(vm = vm, onMenu = openMenu, bottomPadding = bottomSpace)
-                        Tab.SOUND -> SoundScreen(
-                            vm = vm,
-                            section = soundSection,
-                            onSectionChange = { soundSection = it },
-                            onMenu = openMenu,
-                            bottomPadding = bottomSpace,
-                            onPickAmbienceMp3 = onPickAmbienceMp3,
-                        )
-                        Tab.SETTINGS -> SettingsScreen(
-                            vm = vm,
-                            section = settingsSection,
-                            onSectionChange = { settingsSection = it },
-                            onMenu = openMenu,
-                            bottomPadding = bottomSpace,
-                            onOpenDockCustomizer = { showDockCustomizer = true },
-                            onOpenCarMode = { showCarMode = true },
-                            onOpenStats = { showStats = true },
-                        )
-                        Tab.EXTRAS -> ExtrasHubScreen(
-                            vm = vm,
-                            section = extrasSection,
-                            onSectionChange = { extrasSection = it },
-                            onMenu = openMenu,
-                            onPickAmbienceMp3 = onPickAmbienceMp3,
-                            onOpenDockCustomizer = { showDockCustomizer = true },
-                            onOpenCarMode = { showCarMode = true },
-                            onOpenStats = { showStats = true },
-                            onOpenSleep = { showSleep = true },
-                            bottomPadding = bottomSpace,
-                        )
+            val bottomSpace = 12
+            val playerVisible = full && now.hasMedia
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding()
+                    .then(if (playerVisible) Modifier.clearAndSetSemantics {} else Modifier),
+            ) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    AnimatedContent(tab, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "tab") { t ->
+                        when (t) {
+                            Tab.LIBRARY -> LibraryScreen(
+                                vm = vm,
+                                tab = libTab,
+                                onTabChange = { libTab = it },
+                                onMenu = openMenu,
+                                onAddFiles = onAddFiles,
+                                onAddFolder = onAddFolder,
+                                onOpenDevicePicker = onRequestDevicePicker,
+                                bottomPadding = bottomSpace,
+                                onDeletePhysical = onDeletePhysical,
+                                onOpenPlayer = { full = true },
+                            )
+                            Tab.RADIO -> RadioScreen(vm = vm, onMenu = openMenu, bottomPadding = bottomSpace)
+                            Tab.SOUND -> SoundScreen(
+                                vm = vm,
+                                section = soundSection,
+                                onSectionChange = { soundSection = it },
+                                onMenu = openMenu,
+                                bottomPadding = bottomSpace,
+                                onPickAmbienceMp3 = onPickAmbienceMp3,
+                            )
+                            Tab.SETTINGS -> SettingsScreen(
+                                vm = vm,
+                                section = settingsSection,
+                                onSectionChange = { settingsSection = it },
+                                onMenu = openMenu,
+                                bottomPadding = bottomSpace,
+                                onOpenDockCustomizer = { showDockCustomizer = true },
+                                onOpenCarMode = { showCarMode = true },
+                                onOpenStats = { showStats = true },
+                            )
+                            Tab.EXTRAS -> ExtrasHubScreen(
+                                vm = vm,
+                                section = extrasSection,
+                                onSectionChange = { extrasSection = it },
+                                onMenu = openMenu,
+                                onPickAmbienceMp3 = onPickAmbienceMp3,
+                                onOpenDockCustomizer = { showDockCustomizer = true },
+                                onOpenCarMode = { showCarMode = true },
+                                onOpenStats = { showStats = true },
+                                onOpenSleep = { showSleep = true },
+                                bottomPadding = bottomSpace,
+                            )
+                        }
                     }
                 }
-            }
 
-            // ---- нижняя док-панель ----
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                AnimatedVisibility(
-                    now.hasMedia,
-                    enter = slideInVertically { it } + fadeIn(),
-                    exit = slideOutVertically { it } + fadeOut(),
-                ) {
-                    MiniPlayer(now, onOpen = { full = true })
+                // Мини-плеер и навигация занимают столько места, сколько требуют на этом устройстве.
+                Column(Modifier.fillMaxWidth()) {
+                    AnimatedVisibility(
+                        now.hasMedia,
+                        enter = slideInVertically { it } + fadeIn(),
+                        exit = slideOutVertically { it } + fadeOut(),
+                    ) {
+                        MiniPlayer(now, onOpen = { full = true })
+                    }
+                    FlatBottomBar(tab) { tab = it }
                 }
-                FlatBottomBar(tab) { tab = it }
             }
 
             // ---- полноэкранный плеер ----
-            AnimatedVisibility(
-                full && now.hasMedia,
-                enter = slideInVertically(tween(320)) { it } + fadeIn(),
-                exit = slideOutVertically(tween(240)) { it } + fadeOut(),
-            ) {
-                FullPlayer(
-                    vm = vm,
-                    onClose = { full = false },
-                    onOpenVoice = { full = false; tab = Tab.EXTRAS; extrasSection = 2 },
-                    onOpenEq = { full = false; tab = Tab.SOUND; soundSection = 1 },
-                    onOpenRadio = { full = false; tab = Tab.RADIO },
-                    onOpenPlaylists = { full = false; tab = Tab.LIBRARY; libTab = LibTab.PLAYLISTS },
-                    onOpenCarMode = { showCarMode = true },
-                    onCustomizeDock = { showDockCustomizer = true },
-                    onPickAmbienceMp3 = onPickAmbienceMp3,
-                    onDeletePhysical = onDeletePhysical,
-                )
+            if (playerVisible) {
+                // A full-size hit target keeps blank areas and the drag-to-dismiss gap modal.
+                Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent()
+                        }
+                    }
+                }) {
+                    FullPlayer(
+                        vm = vm,
+                        onClose = { full = false },
+                        onOpenVoice = { full = false; tab = Tab.EXTRAS; extrasSection = 2 },
+                        onOpenEq = { full = false; tab = Tab.SOUND; soundSection = 1 },
+                        onOpenRadio = { full = false; tab = Tab.RADIO },
+                        onOpenPlaylists = { full = false; tab = Tab.LIBRARY; libTab = LibTab.PLAYLISTS },
+                        onOpenCarMode = { showCarMode = true },
+                        onOpenStats = { full = false; showStats = true },
+                        onOpenTempo = { full = false; tab = Tab.EXTRAS; extrasSection = 1 },
+                        onCustomizeDock = { showDockCustomizer = true },
+                        onPickAmbienceMp3 = onPickAmbienceMp3,
+                        onDeletePhysical = onDeletePhysical,
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -655,7 +673,7 @@ private fun FlatDrawerMenu(
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
                         Text("PoliSANPlayer", style = MaterialTheme.typography.titleMedium, color = c.text)
                         Text(
-                            nowTitle ?: "$styleLabel · 2026",
+                            nowTitle ?: "Музыкальная библиотека",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (nowTitle != null) c.accent else c.textDim,
                             maxLines = 1,
@@ -664,8 +682,8 @@ private fun FlatDrawerMenu(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
-                DrawerLabel("НАВИГАЦИЯ")
+                Spacer(Modifier.height(14.dp))
+                DrawerLabel("МУЗЫКА")
 
                 DrawerItem(
                     icon = Icons.Rounded.LibraryMusic,
@@ -684,9 +702,17 @@ private fun FlatDrawerMenu(
                 DrawerItem(
                     icon = Icons.Rounded.Radio,
                     title = "Онлайн-радио",
-                    badge = "5 стран",
                     selected = tab == Tab.RADIO,
                 ) { onNavigate(Tab.RADIO, 0, null) }
+
+                Spacer(Modifier.height(16.dp))
+                DrawerLabel("ДОБАВИТЬ МУЗЫКУ")
+                DrawerItem(icon = Icons.Rounded.Add, title = "Выбрать файлы", selected = false, onClick = onAddFiles)
+                DrawerItem(icon = Icons.Rounded.CreateNewFolder, title = "Добавить папку", selected = false, onClick = onAddFolder)
+                DrawerItem(icon = Icons.Rounded.PhoneAndroid, title = "Сканировать телефон и SD", selected = false, onClick = onDevicePicker)
+
+                Spacer(Modifier.height(14.dp))
+                DrawerLabel("ЗВУК И ОФОРМЛЕНИЕ")
 
                 DrawerItem(
                     icon = Icons.Rounded.Equalizer,
@@ -718,18 +744,18 @@ private fun FlatDrawerMenu(
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = c.border)
                 Spacer(Modifier.height(14.dp))
-                DrawerLabel("ДОПОЛНИТЕЛЬНО")
+                DrawerLabel("ЭФФЕКТЫ И ВИЗУАЛ")
 
                 DrawerItem(
                     icon = Icons.Rounded.NightsStay,
-                    title = "Атмосфера (10 DSP + MP3)",
+                    title = "Атмосфера",
                     badge = if (ambienceActive) "Вкл" else null,
                     selected = tab == Tab.EXTRAS && extrasSection == 0,
                 ) { onNavigate(Tab.EXTRAS, 0, null) }
 
                 DrawerItem(
                     icon = Icons.Rounded.MusicNote,
-                    title = "BPM и Тональность",
+                    title = "Темп и тональность",
                     selected = tab == Tab.EXTRAS && extrasSection == 1,
                 ) { onNavigate(Tab.EXTRAS, 1, null) }
 
@@ -746,14 +772,7 @@ private fun FlatDrawerMenu(
                     selected = tab == Tab.EXTRAS && extrasSection == 3,
                 ) { onNavigate(Tab.EXTRAS, 3, null) }
 
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = c.border)
-                Spacer(Modifier.height(14.dp))
-                DrawerLabel("ДОБАВИТЬ МУЗЫКУ")
 
-                DrawerItem(icon = Icons.Rounded.Add, title = "Выбрать файлы (1 или неск.)", selected = false, onClick = onAddFiles)
-                DrawerItem(icon = Icons.Rounded.CreateNewFolder, title = "Выбрать папку (+ подпапки)", selected = false, onClick = onAddFolder)
-                DrawerItem(icon = Icons.Rounded.PhoneAndroid, title = "Сканировать телефон и SD", selected = false, onClick = onDevicePicker)
 
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = c.border)
@@ -859,38 +878,32 @@ private fun FlatBottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .selectableGroup()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            val bottomTabs = listOf(Tab.LIBRARY, Tab.RADIO, Tab.SOUND, Tab.SETTINGS)
+            val bottomTabs = listOf(Tab.LIBRARY, Tab.RADIO, Tab.SOUND, Tab.EXTRAS, Tab.SETTINGS)
             bottomTabs.forEach { t ->
                 val sel = t == selected
                 Column(
                     Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(c.controlRadius))
-                        .clickable { onSelect(t) }
-                        .padding(vertical = 4.dp),
+                        .background(if (sel) c.accentSoft else Color.Transparent)
+                        .selectable(selected = sel, role = Role.Tab) { onSelect(t) }
+                        .padding(vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(c.controlRadius))
-                            .background(if (sel) c.accentSoft else Color.Transparent)
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            t.icon,
-                            t.title,
-                            tint = if (sel) c.accent else c.textDim,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
+                    Icon(
+                        t.icon,
+                        null,
+                        tint = if (sel) c.accent else c.textDim,
+                        modifier = Modifier.size(21.dp),
+                    )
                     Text(
-                        t.title,
-                        style = MaterialTheme.typography.labelMedium,
+                        if (t == Tab.EXTRAS) "Ещё" else t.title,
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                         color = if (sel) c.accent else c.textDim,
                         maxLines = 1,

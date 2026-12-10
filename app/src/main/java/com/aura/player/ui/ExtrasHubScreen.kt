@@ -88,7 +88,7 @@ fun ExtrasHubScreen(
         FlatTopBar(
             title = "Дополнительно",
             subtitle = when (section) {
-                0 -> if (s.anyAmbience) "Атмосфера активна" else "Freesound CC0 · 10 DSP · Свой MP3"
+                0 -> if (s.anyAmbience) "Атмосфера активна" else "Фоновые звуки и свой MP3"
                 1 -> "Живой BPM · Общий BPM · Тональность"
                 2 -> "Голос: ${s.voice.title} · Изоляция"
                 else -> "Синхронизация визуала и инструменты"
